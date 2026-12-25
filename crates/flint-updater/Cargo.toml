@@ -1,0 +1,8 @@
+[package]
+name = "flint-updater"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+windows-sys.workspace = true

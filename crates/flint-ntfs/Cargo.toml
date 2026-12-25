@@ -1,0 +1,10 @@
+[package]
+name = "flint-ntfs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+flint-core = { path = "../flint-core" }
+rayon.workspace = true
+windows-sys.workspace = true

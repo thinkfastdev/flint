@@ -1,0 +1,12 @@
+[package]
+name = "flint-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+memchr.workspace = true
+memmap2.workspace = true
+nucleo-matcher.workspace = true
+rayon.workspace = true
+regex.workspace = true

@@ -1,0 +1,10 @@
+/target
+/dist
+*.idx
+*.idx.tmp
+*.idx.probe
+*.db
+*.old
+*.new
+.flint-bench*
+.flint_usn_probe*
