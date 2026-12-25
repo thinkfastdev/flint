@@ -42,7 +42,7 @@ $shell = New-Object -ComObject WScript.Shell
 $lnk = $shell.CreateShortcut((Join-Path $startMenu "FLINT.lnk"))
 $lnk.TargetPath = Join-Path $InstallDir "flint.exe"
 $lnk.WorkingDirectory = $InstallDir
-$lnk.Description = "FLINT — Strike once. Find anything."
+$lnk.Description = "FLINT - Windows file search"
 $lnk.Save()
 
 if ($AutoStart) {

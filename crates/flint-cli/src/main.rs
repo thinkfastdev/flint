@@ -46,7 +46,7 @@ fn default_index_path() -> PathBuf {
 }
 
 fn print_help() {
-    println!("FLINT (fl) — Strike once. Find anything.");
+    println!("FLINT (fl) - Windows file search");
     println!();
     println!("USAGE:");
     println!("  fl <query...> [OPTIONS]         Search indexed files");

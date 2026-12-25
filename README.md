@@ -1,94 +1,92 @@
-# FLINT (`fl` / `flint`)
+# FLINT
 
-> **Strike once. Find anything.**
+A native 64-bit Windows file search tool written in Rust.
 
-Ultra-low-RAM, 64-bit native Windows file search engine built in Rust. Zero Electron, zero WebView2, zero bloat.
+FLINT reads NTFS Master File Table records directly, stores them in a memory-mapped index file, and searches filenames in parallel across CPU cores. It ships as a desktop app (`flint.exe`), a command-line tool (`fl.exe`), and an optional local Windows service (`flint-svc.exe`).
 
----
+## Install
 
-## Real Benchmarks (Measured on 2.95M Real NTFS Files · `C:` + `D:` + `E:`)
+Download the latest release from [GitHub Releases](https://github.com/thinkfastdev/flint/releases/latest).
 
-| Metric | Everything 1.4 (x86) | FLINT v0.1.0 (x64 Rust) |
-|---|---:|---:|
-| **Idle / Open Private RAM** | `216.4 MB` (`~230 MB` total) | **`3.0 – 4.0 MB` Private** (`< 1 MB` WS after tray trim) |
-| **Full NTFS MFT Scan (`C: D: E:`)** | ~2–5 s | **`3.74 s` scan + `1.66 s` build** (`170.3 MB` `flint.idx`) |
-| **Zero-copy Index Open** | ~500–1500 ms | **`0.43 ms`** (`mmap`) |
-| **`Everything.exe` (2.95M files)** | ~5–20 ms | **`3.13 ms`** (`95.6%` blocks skipped) |
-| **`Cargo.toml` (2,364 matches)** | ~5–20 ms | **`4.46 ms`** (real project files ranked above `.cargo\registry`) |
-| **Typo-tolerant Fuzzy (`evrythg`)** | Not supported | **`25.8 – 37.5 ms`** (automatic `nucleo` fallback) |
-| **Binary Size** | `1.78 MB` (32-bit) | **`1.57 MB`** (`flint.exe` x64) · **`1.60 MB`** (`fl.exe`) · **`296 KB`** (`flint-svc.exe`) |
+- **Setup installer:** run `FLINT-v*-x64-Setup.exe` to install the binaries, add `fl` to `PATH`, create Start Menu shortcuts, and optionally register the NTFS indexing service.
+- **Portable ZIP:** extract `flint-v*-x86_64-windows.zip` and run `flint.exe` directly, or run `install.cmd` to install for the current user.
 
----
+Verify downloads against `SHA256SUMS.txt` attached to each release.
 
-## Install (Windows 10/11 · 64-bit)
+## Measured Results
 
-Download the latest release from **[GitHub Releases](https://github.com/thinkfastdev/flint/releases/latest)**:
+Tested on Windows 11 with a Ryzen 5 5600 (6 cores / 12 threads), 16 GB RAM, and three fixed NTFS volumes (`C:`, `D:`, `E:`) totaling **2,956,033 files and folders**.
 
-### Option 1 — Easy Windows Installer (Recommended)
-Download and run **`FLINT-v*-x64-Setup.exe`**.
-It installs `flint.exe`, `fl.exe`, and `flint-svc.exe`, adds `fl` to `PATH`, creates Start Menu shortcuts, and optionally enables:
-- **FLINT NTFS Index Service** (instant full-drive MFT indexing with no UAC prompts)
-- **Start with Windows**
+| Operation | Result |
+|---|---|
+| Full NTFS MFT scan (`C:`, `D:`, `E:`) | 3.74 s scan, 1.66 s index build |
+| Index file size (`flint.idx`) | 170.34 MB (16-entry trigram filter blocks) |
+| Index open (`mmap`) | 0.43 ms |
+| Exact filename query (`Everything.exe`) | 3.13 ms (95.6% blocks skipped, 3.0 MB private RAM) |
+| Multi-match query (`Cargo.toml`, 2,364 matches) | 4.46 ms (89.8% blocks skipped, 3.1 MB private RAM) |
+| Fuzzy fallback query (`evrythg`, 284 matches) | 25.8 to 37.5 ms (3.4 to 4.2 MB private RAM) |
+| Desktop window private RAM (open, 2.95M index) | 4.0 to 5.1 MB |
+| Background service private RAM (after full scan) | 3.73 MB (0.32 MB working set) |
+| Binary sizes (x64 release) | `flint.exe` 1.55 MB, `fl.exe` 1.53 MB, `flint-svc.exe` 0.30 MB |
 
-### Option 2 — Portable ZIP (No Installer Needed)
-Download and extract **`flint-v*-x86_64-windows.zip`**:
-- Run `flint.exe` directly for portable use, **or**
-- Double-click **`install.cmd`** to install to your user folder, add `fl` to `PATH`, and add a Start Menu shortcut.
+Working set drops below 1 MB when the window hides to the system tray. All queries above were run from release builds on the live drives listed above.
 
-### Option 3 — PowerShell One-Liner (Inside Extracted Folder)
+## Desktop App (`flint.exe`)
+
+| Shortcut | Action |
+|---|---|
+| `Alt+Space` | Show or hide window |
+| `Tab` / `F11` | Toggle compact and table views |
+| `Up` / `Down` / `PgUp` / `PgDn` | Move selection |
+| `Enter` | Open selected item |
+| `Ctrl+Enter` | Reveal in File Explorer |
+| `Ctrl+C` | Copy full path (when no search text is selected) |
+| `Right-click` | Open, reveal, copy full path, filename, or parent folder |
+| `Ctrl+R` | Rebuild index in background |
+| `Esc` | Clear query, or hide to system tray |
+
+Startup flags: `--query <text>`, `--table`, `--theme light|dark`, `--index <path>`.
+
+## CLI (`fl.exe`)
+
 ```powershell
-.\install.ps1 -AutoStart              # standard user install
-.\install.ps1 -WithService -AutoStart # admin install with NTFS service
-```
-
----
-
-## Usage
-
-### GUI (`flint.exe`)
-- **`Alt+Space`** — Global toggle from anywhere in Windows
-- **`Tab`** or **`F11`** — Switch between **Compact Quick-Launcher** and **Full Sortable Table**
-- **`Up` / `Down` / `PgUp` / `PgDn`** — Navigate results
-- **`Enter`** — Open selected file or folder
-- **`Ctrl+Enter`** — Reveal in Windows Explorer
-- **`Ctrl+C`** — Copy full path (when no search text is selected)
-- **Right-click any row** — Open, Reveal, Copy Full Path / Filename / Parent Folder
-- **`Ctrl+R`** — Re-index drives in background
-- **`Esc`** — Clear query, or hide to system tray & trim Working Set RAM
-
-Optional flags: `flint.exe --query "ext:rs" --table --theme light|dark`
-
-### CLI (`fl.exe`)
-```powershell
-fl index                           # full parallel NTFS MFT scan (admin or flint-svc)
-fl index E:\Coding C:\Users        # fast parallel walker for specific folders
-fl "cargo toml !target" --stats    # AND + negation + timing/RAM stats
-fl "ext:rs;toml size:>10kb" -n 20  # extension + size filter
-fl "istanbul"                      # Turkish Unicode-aware folding (İ -> i)
-fl "evrythg"                       # automatic fuzzy typo fallback
-fl "regex:^flint\.(rs|toml)$"      # linear-time regex
-fl stats                           # inspect flint.idx metadata
-fl bench --count 3184728           # benchmark latency & RAM
+fl index                           # scan fixed NTFS drives (admin or flint-svc)
+fl index E:\Coding C:\Users        # scan specific paths with Win32 parallel walker
+fl "cargo toml !target" --stats    # AND terms, negation, timing and RAM stats
+fl "ext:rs;toml size:>10kb" -n 20  # extension and size filters
+fl "dm:today path:coding *.rs"     # date, path, and wildcard filters
+fl "regex:^flint\.(rs|toml)$"      # regex match
+fl "istanbul"                      # Unicode-aware case folding
+fl "evrythg"                       # automatic fuzzy fallback on zero exact hits
+fl stats                           # print index metadata
+fl bench --count 3184728           # synthetic benchmark
 fl service install|status|uninstall
-fl update --check                  # check GitHub Releases (WinHTTP TLS 1.3)
-fl update                          # download, verify SHA-256 & atomically self-update
+fl update --check                  # check GitHub Releases over HTTPS
+fl update                          # download, verify SHA-256, and replace binaries
 ```
 
----
+## Architecture
 
-## Workspace Architecture
-- `crates/flint-core` — 64-byte-aligned zero-copy SoA `flint.idx` (16-entry 256-bit trigram Bloom blocks), Everything-compatible + fuzzy query engine, Turkish/Unicode folding, ancestor relevance ranking, live delta overlay.
-- `crates/flint-ntfs` — Parallel Win32 NTFS MFT (`FSCTL_ENUM_USN_DATA`), zero-RAM `OpenFileById` live USN Journal reader, fast `FindFirstFileExW(LARGE_FETCH)` walker, native Win32 SCM service manager, and working-set RAM trimmer.
-- `crates/flint-svc` — Minimal read-only privileged NTFS helper (~296 KB, `< 4 MB` RAM) with a strictly local SDDL-protected Named Pipe (`\\.\pipe\FlintIndexPipe`) and `ImpersonateNamedPipeClient` write checks. Zero HTTP/FTP/ETP servers.
-- `crates/flint-updater` — Zero-dependency GitHub Releases updater (native WinHTTP HTTPS + host allowlist + pure safe Rust SHA-256 verification against `SHA256SUMS.txt` + atomic `.exe` self-swap).
-- `crates/flint-cli` (`fl.exe`) — Instant CLI.
-- `crates/flint-ui` (`flint.exe`) — Native Win32/DWM dual-mode UI, automatic Windows 11 Light/Dark theme, Per-Monitor DPI v2, procedural Ember icon, matched-substring highlighting, live USN background updates.
+- `crates/flint-core` — 64-byte-aligned memory-mapped `flint.idx` format, 16-entry 256-bit trigram Bloom filters, query parser and parallel matcher, live delta overlay.
+- `crates/flint-ntfs` — NTFS MFT enumeration (`FSCTL_ENUM_USN_DATA`), live USN Journal reader (`OpenFileById`), Win32 directory walker (`FindFirstFileExW`), Windows Service Control Manager client, working-set trimmer.
+- `crates/flint-svc` — Local-only privileged indexing service listening on `\\.\pipe\FlintIndexPipe` with an explicit SDDL DACL and client write-permission checks via `ImpersonateNamedPipeClient`. No network sockets.
+- `crates/flint-updater` — GitHub Releases updater using Windows WinHTTP over HTTPS with a GitHub host allowlist, SHA-256 verification against `SHA256SUMS.txt`, and atomic executable replacement.
+- `crates/flint-cli` — Command-line interface (`fl.exe`).
+- `crates/flint-ui` — Native Win32 desktop interface (`flint.exe`) with dark and light themes, per-monitor DPI scaling, and system tray integration.
 
 ## Build from Source
+
+Requires Rust (edition 2024) on Windows 10 or 11 (x64):
+
 ```powershell
-cargo build --release --workspace
 cargo test --workspace
+cargo build --release --workspace
 ```
 
+## Current Status
+
+FLINT is at `v0.1.0`. The indexing engine, CLI, service, and updater are tested and working. The desktop UI is functional and scheduled for a redesign covering native shell file icons, preview pane, draggable scrollbar, multi-select actions, and content search.
+
 ## License
+
 [MIT](LICENSE)

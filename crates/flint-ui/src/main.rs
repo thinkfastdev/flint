@@ -280,8 +280,21 @@ impl AppState {
     }
 
     fn run_search(&mut self) {
+        self.run_search_inner(true);
+    }
+
+    fn run_search_preserve_view(&mut self) {
+        self.run_search_inner(false);
+    }
+
+    fn run_search_inner(&mut self, reset_view: bool) {
         self.status_notice = None;
         self.highlight_terms = extract_highlight_terms(&self.query);
+
+        let prev_scroll = self.scroll;
+        let prev_selected_path = (!reset_view)
+            .then(|| self.hits.get(self.selected).map(|h| h.full_path.clone()))
+            .flatten();
 
         let Some(ref idx) = self.index else {
             self.hits.clear();
@@ -302,8 +315,7 @@ impl AppState {
         match idx.search(&full_query, opts) {
             Ok(resp) => {
                 self.hits = resp.hits;
-                // Truthfulness: FSCTL_ENUM_USN_DATA omits file sizes; populate real sizes
-                // lazily for the top visible non-dir hits (<0.3 ms) so we never display fake "0 B".
+                // Populate real file sizes lazily for visible non-dir hits from MFT scans.
                 for hit in self.hits.iter_mut().take(48) {
                     if !hit.is_dir
                         && hit.size == 0
@@ -313,9 +325,23 @@ impl AppState {
                     }
                 }
                 self.stats = resp.stats;
-                self.selected = 0;
-                self.hovered_row = None;
-                self.scroll = 0;
+                if reset_view {
+                    self.selected = 0;
+                    self.hovered_row = None;
+                    self.scroll = 0;
+                } else {
+                    if let Some(prev_path) = prev_selected_path {
+                        if let Some(pos) = self.hits.iter().position(|h| h.full_path == prev_path) {
+                            self.selected = pos;
+                        } else {
+                            self.selected = self.selected.min(self.hits.len().saturating_sub(1));
+                        }
+                    } else {
+                        self.selected = self.selected.min(self.hits.len().saturating_sub(1));
+                    }
+                    let max_scroll = self.hits.len().saturating_sub(self.visible_rows());
+                    self.scroll = prev_scroll.min(max_scroll);
+                }
             }
             Err(e) => {
                 self.hits.clear();
@@ -402,13 +428,28 @@ impl AppState {
         let Some(ref mut idx) = self.index else {
             return;
         };
+        let mut touched_view = false;
+        let q_lower = fold_unicode_lower(self.query.trim());
         for ev in events {
             let Some(full_path) = ev.full_path else {
                 continue;
             };
             if ev.deleted {
+                if self
+                    .hits
+                    .iter()
+                    .any(|h| h.full_path.eq_ignore_ascii_case(&full_path))
+                {
+                    touched_view = true;
+                }
                 idx.delta.record_delete_path(&full_path);
             } else if ev.created || ev.renamed_new {
+                if q_lower.is_empty()
+                    || fold_unicode_lower(&ev.name).contains(&q_lower)
+                    || fold_unicode_lower(&full_path).contains(&q_lower)
+                {
+                    touched_view = true;
+                }
                 let ext_lower = extract_extension(&ev.name, ev.is_dir).unwrap_or_default();
                 idx.delta.record_add(DeltaEntry {
                     full_path,
@@ -420,8 +461,9 @@ impl AppState {
                 });
             }
         }
-        if self.visible {
-            self.run_search();
+        // Preserve scroll position and selection when live USN changes arrive.
+        if self.visible && touched_view {
+            self.run_search_preserve_view();
         }
     }
 
@@ -434,7 +476,7 @@ impl AppState {
                     Ok(idx) => {
                         self.index = Some(idx);
                         self.start_usn_watcher();
-                        self.run_search();
+                        self.run_search_preserve_view();
                         self.status_notice = Some("Index updated.".to_owned());
                     }
                     Err(e) => self.status_notice = Some(format!("Open error: {e}")),
@@ -1558,8 +1600,11 @@ unsafe extern "system" fn wnd_proc(
             let id = wparam & 0xFFFF;
             let code = ((wparam >> 16) & 0xFFFF) as u32;
             if id == EDIT_ID && code == EN_CHANGE {
-                st.query = read_edit_text(st.edit_hwnd);
-                st.run_search();
+                let new_q = read_edit_text(st.edit_hwnd);
+                if new_q != st.query {
+                    st.query = new_q;
+                    st.run_search();
+                }
                 return 0;
             }
             match id {
