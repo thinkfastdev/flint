@@ -1,31 +1,36 @@
-//! Native Windows shell actions: open file, reveal in Explorer, clipboard copy,
-//! Windows 11 DWM rounded dark chrome, procedural FLINT Ember icon, and system tray lifecycle.
+//! Native Windows 11 shell actions: Mica backdrop, DWM chrome, Recycle Bin delete,
+//! Open in Terminal, Save-As export dialog, clipboard copy, procedural icon, and tray icon.
 
 use std::ffi::OsStr;
 use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
-use std::ptr::{null, null_mut};
+use std::path::{Path, PathBuf};
 
-use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::Graphics::Dwm::{
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Dwm::{
+    DWM_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     DwmSetWindowAttribute,
 };
-use windows_sys::Win32::Graphics::Gdi::{
+use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
     DeleteObject,
 };
-use windows_sys::Win32::System::DataExchange::{
+use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
-use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
-    ShellExecuteW,
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows::Win32::UI::Controls::Dialogs::{
+    GetSaveFileNameW, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{
+use windows::Win32::UI::Shell::{
+    FO_DELETE, FOF_ALLOWUNDO, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    SHFILEOPSTRUCTW, SHFileOperationW, Shell_NotifyIconW, ShellExecuteW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
     CreateIconIndirect, HICON, ICONINFO, IDI_APPLICATION, LoadIconW, SW_SHOWNORMAL,
 };
+use windows::core::{PCWSTR, PWSTR};
 
 const CF_UNICODETEXT: u32 = 13;
 pub const TRAY_ICON_ID: u32 = 1;
@@ -37,39 +42,62 @@ pub fn wide_null(s: &str) -> Vec<u16> {
         .collect()
 }
 
-/// Programmatically renders a crisp geometric FLINT icon (graphite chamfered badge + Ember
-/// spark diamond) at `size x size` pixels — sharp at 16x16 tray and 32x32 titlebar with zero
-/// external `.ico` files.
-pub fn create_flint_icon(size: i32) -> HICON {
-    let mut bmi: BITMAPINFO = unsafe { std::mem::zeroed() };
-    bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-    bmi.bmiHeader.biWidth = size;
-    bmi.bmiHeader.biHeight = -size; // top-down DIB
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
+/// Applies Windows 11 rounded corners, immersive dark titlebar, and Mica system backdrop.
+pub fn apply_windows11_mica(hwnd: HWND, is_dark: bool) {
+    let dark_val: i32 = i32::from(is_dark);
+    let corner_val: u32 = DWMWCP_ROUND.0 as u32;
+    let backdrop: DWM_SYSTEMBACKDROP_TYPE = DWMSBT_MAINWINDOW;
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&dark_val as *const i32).cast(),
+            size_of::<i32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corner_val as *const u32).cast(),
+            size_of::<u32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            (&backdrop as *const DWM_SYSTEMBACKDROP_TYPE).cast(),
+            size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
+        );
+    }
+}
 
-    let mut bits_ptr = null_mut();
-    // SAFETY: Standard 32-bit BGRA DIB creation.
-    let hbm_color = unsafe {
-        CreateDIBSection(
-            null_mut(),
-            &bmi,
-            DIB_RGB_COLORS,
-            &mut bits_ptr,
-            null_mut(),
-            0,
-        )
+/// Quiet geometric FLINT icon (monochrome slate tile + crisp light facet) — sharp at 16x16 & 32x32.
+pub fn create_flint_icon(size: i32) -> HICON {
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: size,
+            biHeight: -size,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
     };
-    if hbm_color.is_null() || bits_ptr.is_null() {
-        return unsafe { LoadIconW(null_mut(), IDI_APPLICATION) };
+
+    let mut bits_ptr = std::ptr::null_mut();
+    let Ok(hbm_color) =
+        (unsafe { CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) })
+    else {
+        return unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() };
+    };
+    if bits_ptr.is_null() {
+        return unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() };
     }
 
-    let n = (size * size) as usize;
-    // SAFETY: `bits_ptr` points to `size * size` BGRA u32 pixels owned by `hbm_color`.
-    let pixels = unsafe { std::slice::from_raw_parts_mut(bits_ptr.cast::<u32>(), n) };
+    let pixels =
+        unsafe { std::slice::from_raw_parts_mut(bits_ptr.cast::<u32>(), (size * size) as usize) };
     let half = (size as f32 - 1.0) * 0.5;
-    let rad = half * 0.88;
+    let rad = half * 0.90;
 
     for y in 0..size {
         for x in 0..size {
@@ -77,32 +105,28 @@ pub fn create_flint_icon(size: i32) -> HICON {
             let dy = (y as f32 - half) / rad;
             let manhattan = dx.abs() + dy.abs();
             let cheb = dx.abs().max(dy.abs());
-
-            // Rounded-chamfer graphite tile + crisp Ember spark diamond in the center
-            let px = if manhattan <= 0.62 {
-                // Flint Ember spark facet (#E07A2F -> warm bright highlight on top-left facet)
+            let px = if manhattan <= 0.56 {
                 if dx + dy < -0.05 {
-                    0xFF_F2_99_4A // bright ember highlight (ARGB)
+                    0xFF_F5_F5_F5 // clean top highlight facet
                 } else {
-                    0xFF_E0_7A_2F // primary Flint Ember (ARGB)
+                    0xFF_60_CD_FF // subtle Windows blue accent facet
                 }
-            } else if cheb <= 0.96 && manhattan <= 1.48 {
+            } else if cheb <= 0.94 && manhattan <= 1.46 {
                 if cheb >= 0.84 || manhattan >= 1.36 {
-                    0xFF_38_3B_44 // crisp slate border
+                    0xFF_44_44_4A
                 } else {
-                    0xFF_18_1A_1F // deep graphite tile
+                    0xFF_1E_1E_22
                 }
             } else {
-                0x00_00_00_00 // transparent corner
+                0x00_00_00_00
             };
             pixels[(y * size + x) as usize] = px;
         }
     }
 
-    // 1-bit monochrome mask (0 = opaque where alpha drives transparency)
-    let hbm_mask = unsafe { CreateBitmap(size, size, 1, 1, null()) };
+    let hbm_mask = unsafe { CreateBitmap(size, size, 1, 1, None) };
     let ii = ICONINFO {
-        fIcon: 1,
+        fIcon: true.into(),
         xHotspot: 0,
         yHotspot: 0,
         hbmMask: hbm_mask,
@@ -110,47 +134,22 @@ pub fn create_flint_icon(size: i32) -> HICON {
     };
     let hicon = unsafe { CreateIconIndirect(&ii) };
     unsafe {
-        DeleteObject(hbm_color);
-        DeleteObject(hbm_mask);
+        let _ = DeleteObject(hbm_color);
+        let _ = DeleteObject(hbm_mask);
     }
-    if hicon.is_null() {
-        unsafe { LoadIconW(null_mut(), IDI_APPLICATION) }
-    } else {
-        hicon
-    }
-}
-
-pub fn apply_windows11_chrome(hwnd: HWND, is_dark: bool) {
-    let dark_val: i32 = i32::from(is_dark);
-    let corner_val: u32 = DWMWCP_ROUND as u32;
-    // SAFETY: Valid window handle and exact attribute struct sizes.
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
-            (&dark_val as *const i32).cast(),
-            size_of::<i32>() as u32,
-        );
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
-            (&corner_val as *const u32).cast(),
-            size_of::<u32>() as u32,
-        );
-    }
+    hicon.unwrap_or_else(|_| unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() })
 }
 
 pub fn open_path(hwnd: HWND, path: &str) {
     let verb = wide_null("open");
     let target = wide_null(path);
-    // SAFETY: NUL-terminated UTF-16 pointers passed to ShellExecuteW.
     unsafe {
         ShellExecuteW(
             hwnd,
-            verb.as_ptr(),
-            target.as_ptr(),
-            null(),
-            null(),
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(target.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
             SW_SHOWNORMAL,
         );
     }
@@ -160,69 +159,167 @@ pub fn reveal_in_explorer(hwnd: HWND, path: &str) {
     let verb = wide_null("open");
     let exe = wide_null("explorer.exe");
     let args = wide_null(&format!("/select,\"{path}\""));
-    // SAFETY: NUL-terminated UTF-16 pointers passed to ShellExecuteW.
     unsafe {
         ShellExecuteW(
             hwnd,
-            verb.as_ptr(),
-            exe.as_ptr(),
-            args.as_ptr(),
-            null(),
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(exe.as_ptr()),
+            PCWSTR(args.as_ptr()),
+            PCWSTR::null(),
             SW_SHOWNORMAL,
         );
+    }
+}
+
+pub fn open_in_terminal(hwnd: HWND, path: &str, is_dir: bool) {
+    let dir = if is_dir {
+        path.to_owned()
+    } else {
+        Path::new(path)
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_owned())
+    };
+    let verb = wide_null("open");
+    let exe = wide_null("wt.exe");
+    let args = wide_null(&format!("-d \"{dir}\""));
+    let res = unsafe {
+        ShellExecuteW(
+            hwnd,
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(exe.as_ptr()),
+            PCWSTR(args.as_ptr()),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Fallback to cmd.exe if Windows Terminal is not installed.
+    if res.0 as isize <= 32 {
+        let cmd = wide_null("cmd.exe");
+        let cargs = wide_null(&format!("/K cd /d \"{dir}\""));
+        unsafe {
+            ShellExecuteW(
+                hwnd,
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(cmd.as_ptr()),
+                PCWSTR(cargs.as_ptr()),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+}
+
+/// Sends one or more paths to the Windows Recycle Bin with native confirmation dialog.
+pub fn delete_to_recycle_bin(hwnd: HWND, paths: &[String]) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    let mut double_null: Vec<u16> = Vec::new();
+    for p in paths {
+        double_null.extend(p.encode_utf16());
+        double_null.push(0);
+    }
+    double_null.push(0);
+
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd,
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(double_null.as_ptr()),
+        pTo: PCWSTR::null(),
+        fFlags: FOF_ALLOWUNDO.0 as u16,
+        fAnyOperationsAborted: false.into(),
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: PCWSTR::null(),
+    };
+    let code = unsafe { SHFileOperationW(&mut op) };
+    code == 0 && !op.fAnyOperationsAborted.as_bool()
+}
+
+/// Opens a native Save As dialog for exporting search results (`.csv` / `.txt`).
+pub fn pick_export_path(hwnd: HWND) -> Option<PathBuf> {
+    let mut file_buf = vec![0u16; 1024];
+    let default_name = "flint-results.csv";
+    for (dst, src) in file_buf.iter_mut().zip(default_name.encode_utf16()) {
+        *dst = src;
+    }
+    let filter: Vec<u16> = "CSV Files (*.csv)\0*.csv\0Text Files (*.txt)\0*.txt\0\0"
+        .encode_utf16()
+        .collect();
+    let def_ext = wide_null("csv");
+
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: hwnd,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(file_buf.as_mut_ptr()),
+        nMaxFile: file_buf.len() as u32,
+        lpstrDefExt: PCWSTR(def_ext.as_ptr()),
+        Flags: OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST,
+        ..Default::default()
+    };
+
+    if unsafe { GetSaveFileNameW(&mut ofn) }.as_bool() {
+        let end = file_buf
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(file_buf.len());
+        Some(PathBuf::from(String::from_utf16_lossy(&file_buf[..end])))
+    } else {
+        None
     }
 }
 
 pub fn copy_to_clipboard(hwnd: HWND, text: &str) -> bool {
     let wide = wide_null(text);
     let bytes = wide.len() * size_of::<u16>();
-    // SAFETY: Standard Win32 clipboard ownership transfer via GlobalAlloc(GMEM_MOVEABLE).
     unsafe {
-        if OpenClipboard(hwnd) == 0 {
+        if OpenClipboard(hwnd).is_err() {
             return false;
         }
-        EmptyClipboard();
-        let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-        if hmem.is_null() {
-            CloseClipboard();
+        let _ = EmptyClipboard();
+        let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
+            let _ = CloseClipboard();
             return false;
-        }
+        };
         let ptr = GlobalLock(hmem).cast::<u16>();
         if !ptr.is_null() {
             std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
-            GlobalUnlock(hmem);
-            SetClipboardData(CF_UNICODETEXT, hmem);
+            let _ = GlobalUnlock(hmem);
+            let _ = SetClipboardData(CF_UNICODETEXT, windows::Win32::Foundation::HANDLE(hmem.0));
         }
-        CloseClipboard();
+        let _ = CloseClipboard();
     }
     true
 }
 
 pub fn add_tray_icon(hwnd: HWND, callback_msg: u32, icon: HICON) {
-    let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
-    nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
-    nid.hWnd = hwnd;
-    nid.uID = TRAY_ICON_ID;
-    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-    nid.uCallbackMessage = callback_msg;
-    nid.hIcon = icon;
-    let tip = "FLINT — Alt+Space to search";
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ICON_ID,
+        uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+        uCallbackMessage: callback_msg,
+        hIcon: icon,
+        ..Default::default()
+    };
+    let tip = "FLINT";
     for (dst, src) in nid.szTip.iter_mut().zip(tip.encode_utf16()) {
         *dst = src;
     }
-    // SAFETY: Properly initialized NOTIFYICONDATAW struct.
     unsafe {
-        Shell_NotifyIconW(NIM_ADD, &nid);
+        let _ = Shell_NotifyIconW(NIM_ADD, &nid);
     }
 }
 
 pub fn remove_tray_icon(hwnd: HWND) {
-    let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
-    nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
-    nid.hWnd = hwnd;
-    nid.uID = TRAY_ICON_ID;
-    // SAFETY: Removing the icon registered with `TRAY_ICON_ID`.
+    let nid = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_ICON_ID,
+        ..Default::default()
+    };
     unsafe {
-        Shell_NotifyIconW(NIM_DELETE, &nid);
+        let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
     }
 }

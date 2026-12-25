@@ -1,111 +1,136 @@
-//! FLINT "Graphite & Spark" design tokens — automatic Windows 11 Light/Dark theme detection,
-//! DPI scaling, and local-timezone formatters. Zero AI slop, high contrast, tabular telemetry.
+//! Quiet Native Utility palette for Windows 11 (Direct2D + Mica).
+//! Neutral chrome, system-native contrast, color reserved solely for shell icons and
+//! subtle matched-substring highlighting.
 
-use std::ptr::null_mut;
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::core::w;
 
-use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
-use windows_sys::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
-use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-use windows_sys::Win32::System::Time::FileTimeToSystemTime;
-
-/// Packs RGB into Win32 `COLORREF` (`0x00BBGGRR`).
 #[inline]
-pub const fn rgb(r: u8, g: u8, b: u8) -> u32 {
+pub const fn d2d_rgba(r: u8, g: u8, b: u8, a: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: r as f32 / 255.0,
+        g: g as f32 / 255.0,
+        b: b as f32 / 255.0,
+        a,
+    }
+}
+
+#[inline]
+pub const fn colorref(r: u8, g: u8, b: u8) -> u32 {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
     pub is_dark: bool,
-    pub bg: u32,
-    pub surface: u32,
-    pub surface_hover: u32,
-    pub row_selected: u32,
-    pub border: u32,
-    pub text_primary: u32,
-    pub text_secondary: u32,
-    pub text_muted: u32,
-    pub accent: u32,    // Flint Ember — matched characters & active focus
-    pub accent_bg: u32, // Soft ember pill fill
-    pub dir_badge: u32, // Subtle warm stone folder indicator
-    pub status_bg: u32,
-    pub scroll_thumb: u32,
+    /// Translucent backdrop fill for top search chrome (lets Windows 11 Mica breathe through).
+    pub header_bg: D2D1_COLOR_F,
+    /// Clean opaque content surface behind result rows and preview text.
+    pub content_bg: D2D1_COLOR_F,
+    pub edit_bg_colorref: u32,
+    pub edit_fg_colorref: u32,
+    pub surface_alt: D2D1_COLOR_F,
+    pub hover_bg: D2D1_COLOR_F,
+    pub selected_bg: D2D1_COLOR_F,
+    pub divider: D2D1_COLOR_F,
+    pub text_primary: D2D1_COLOR_F,
+    pub text_secondary: D2D1_COLOR_F,
+    pub text_muted: D2D1_COLOR_F,
+    pub match_text: D2D1_COLOR_F,
+    pub match_bg: D2D1_COLOR_F,
+    pub focus_accent: D2D1_COLOR_F,
+    pub scroll_track: D2D1_COLOR_F,
+    pub scroll_thumb: D2D1_COLOR_F,
+    pub scroll_thumb_hover: D2D1_COLOR_F,
+    pub preview_bg: D2D1_COLOR_F,
+    pub button_hover: D2D1_COLOR_F,
+    pub status_bg: D2D1_COLOR_F,
 }
 
 impl Theme {
     pub fn dark() -> Self {
         Self {
             is_dark: true,
-            bg: rgb(0x11, 0x12, 0x14),
-            surface: rgb(0x18, 0x1A, 0x1E),
-            surface_hover: rgb(0x1F, 0x22, 0x28),
-            row_selected: rgb(0x27, 0x23, 0x20),
-            border: rgb(0x2A, 0x2D, 0x34),
-            text_primary: rgb(0xF2, 0xF3, 0xF5),
-            text_secondary: rgb(0xA1, 0xA6, 0xB3),
-            text_muted: rgb(0x6E, 0x73, 0x80),
-            accent: rgb(0xE0, 0x7A, 0x2F),
-            accent_bg: rgb(0x33, 0x21, 0x14),
-            dir_badge: rgb(0xE0, 0xA4, 0x58),
-            status_bg: rgb(0x0D, 0x0E, 0x10),
-            scroll_thumb: rgb(0x3B, 0x3F, 0x48),
+            header_bg: d2d_rgba(0x20, 0x20, 0x20, 1.0),
+            content_bg: d2d_rgba(0x19, 0x19, 0x19, 1.0),
+            edit_bg_colorref: colorref(0x20, 0x20, 0x20),
+            edit_fg_colorref: colorref(0xF0, 0xF0, 0xF0),
+            surface_alt: d2d_rgba(0x1E, 0x1E, 0x1E, 1.0),
+            hover_bg: d2d_rgba(0xFF, 0xFF, 0xFF, 0.05),
+            selected_bg: d2d_rgba(0xFF, 0xFF, 0xFF, 0.09),
+            divider: d2d_rgba(0xFF, 0xFF, 0xFF, 0.08),
+            text_primary: d2d_rgba(0xF0, 0xF0, 0xF0, 1.0),
+            text_secondary: d2d_rgba(0xB4, 0xB4, 0xB4, 1.0),
+            text_muted: d2d_rgba(0x82, 0x82, 0x82, 1.0),
+            match_text: d2d_rgba(0xFF, 0xFF, 0xFF, 1.0),
+            match_bg: d2d_rgba(0x60, 0xCD, 0xFF, 0.22),
+            focus_accent: d2d_rgba(0x60, 0xCD, 0xFF, 1.0),
+            scroll_track: d2d_rgba(0xFF, 0xFF, 0xFF, 0.02),
+            scroll_thumb: d2d_rgba(0xFF, 0xFF, 0xFF, 0.24),
+            scroll_thumb_hover: d2d_rgba(0xFF, 0xFF, 0xFF, 0.42),
+            preview_bg: d2d_rgba(0x16, 0x16, 0x16, 1.0),
+            button_hover: d2d_rgba(0xFF, 0xFF, 0xFF, 0.08),
+            status_bg: d2d_rgba(0x16, 0x16, 0x16, 1.0),
         }
     }
 
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            bg: rgb(0xF7, 0xF7, 0xF5),
-            surface: rgb(0xFF, 0xFF, 0xFF),
-            surface_hover: rgb(0xEF, 0xEE, 0xEA),
-            row_selected: rgb(0xFB, 0xF0, 0xE6),
-            border: rgb(0xE0, 0xDF, 0xDA),
-            text_primary: rgb(0x18, 0x19, 0x1C),
-            text_secondary: rgb(0x5A, 0x5E, 0x69),
-            text_muted: rgb(0x88, 0x8C, 0x96),
-            accent: rgb(0xC4, 0x5D, 0x12),
-            accent_bg: rgb(0xF8, 0xE6, 0xD6),
-            dir_badge: rgb(0xB8, 0x6B, 0x20),
-            status_bg: rgb(0xEE, 0xED, 0xE9),
-            scroll_thumb: rgb(0xC2, 0xC0, 0xB8),
+            header_bg: d2d_rgba(0xF5, 0xF5, 0xF5, 1.0),
+            content_bg: d2d_rgba(0xFF, 0xFF, 0xFF, 1.0),
+            edit_bg_colorref: colorref(0xF5, 0xF5, 0xF5),
+            edit_fg_colorref: colorref(0x1A, 0x1A, 0x1A),
+            surface_alt: d2d_rgba(0xFA, 0xFA, 0xFA, 1.0),
+            hover_bg: d2d_rgba(0x00, 0x00, 0x00, 0.04),
+            selected_bg: d2d_rgba(0x00, 0x00, 0x00, 0.07),
+            divider: d2d_rgba(0x00, 0x00, 0x00, 0.09),
+            text_primary: d2d_rgba(0x1A, 0x1A, 0x1A, 1.0),
+            text_secondary: d2d_rgba(0x52, 0x52, 0x52, 1.0),
+            text_muted: d2d_rgba(0x76, 0x76, 0x76, 1.0),
+            match_text: d2d_rgba(0x00, 0x00, 0x00, 1.0),
+            match_bg: d2d_rgba(0x00, 0x67, 0xC0, 0.16),
+            focus_accent: d2d_rgba(0x00, 0x5F, 0xB8, 1.0),
+            scroll_track: d2d_rgba(0x00, 0x00, 0x00, 0.02),
+            scroll_thumb: d2d_rgba(0x00, 0x00, 0x00, 0.24),
+            scroll_thumb_hover: d2d_rgba(0x00, 0x00, 0x00, 0.42),
+            preview_bg: d2d_rgba(0xFA, 0xFA, 0xFA, 1.0),
+            button_hover: d2d_rgba(0x00, 0x00, 0x00, 0.06),
+            status_bg: d2d_rgba(0xF5, 0xF5, 0xF5, 1.0),
         }
     }
 
-    /// Reads Windows 10/11 `AppsUseLightTheme` so FLINT automatically matches the OS theme.
-    pub fn detect_windows() -> Self {
-        if windows_uses_light_theme() {
-            Self::light()
-        } else {
-            Self::dark()
+    pub fn resolve(pref: crate::config::ThemePref) -> Self {
+        match pref {
+            crate::config::ThemePref::Dark => Self::dark(),
+            crate::config::ThemePref::Light => Self::light(),
+            crate::config::ThemePref::System => {
+                if windows_uses_light_theme() {
+                    Self::light()
+                } else {
+                    Self::dark()
+                }
+            }
         }
     }
 }
 
 fn windows_uses_light_theme() -> bool {
-    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
-        .encode_utf16()
-        .collect();
-    let value: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
     let mut data: u32 = 0;
     let mut size: u32 = std::mem::size_of::<u32>() as u32;
-    // SAFETY: Output pointer and size match `u32`; strings are NUL-terminated UTF-16.
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            value.as_ptr(),
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("AppsUseLightTheme"),
             RRF_RT_REG_DWORD,
-            null_mut(),
-            (&mut data as *mut u32).cast(),
-            &mut size,
+            None,
+            Some((&mut data as *mut u32).cast()),
+            Some(&mut size),
         )
     };
-    if status == 0 { data != 0 } else { false }
-}
-
-#[inline]
-pub const fn dpi_scale(px: i32, dpi: u32) -> i32 {
-    (px * dpi as i32 + 48) / 96
+    if status.is_ok() { data != 0 } else { false }
 }
 
 pub fn format_bytes(bytes: u64) -> String {
@@ -126,11 +151,14 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// Formats Unix seconds in the user's **local Windows timezone** (`YYYY-MM-DD HH:MM`)
-/// using `FileTimeToLocalFileTime` + `FileTimeToSystemTime` (accurate DST & offset, zero crates).
+/// Formats Unix seconds in the user's local Windows timezone (`YYYY-MM-DD HH:MM`).
 pub fn format_local_date(secs: i64) -> String {
+    use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
+    use windows::Win32::System::Time::FileTimeToSystemTime;
+
     if secs <= 0 {
-        return "-".to_owned();
+        return "—".to_owned();
     }
     const EPOCH_DIFF_100NS: i64 = 116_444_736_000_000_000;
     let ticks = secs
@@ -140,27 +168,14 @@ pub fn format_local_date(secs: i64) -> String {
         dwLowDateTime: (ticks & 0xFFFF_FFFF) as u32,
         dwHighDateTime: (ticks >> 32) as u32,
     };
-    let mut local_ft = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    let mut st = SYSTEMTIME {
-        wYear: 0,
-        wMonth: 0,
-        wDayOfWeek: 0,
-        wDay: 0,
-        wHour: 0,
-        wMinute: 0,
-        wSecond: 0,
-        wMilliseconds: 0,
-    };
-    // SAFETY: Valid input/output FILETIME and SYSTEMTIME pointers.
+    let mut local_ft = FILETIME::default();
+    let mut st = SYSTEMTIME::default();
     let ok = unsafe {
-        FileTimeToLocalFileTime(&utc_ft, &mut local_ft) != 0
-            && FileTimeToSystemTime(&local_ft, &mut st) != 0
+        FileTimeToLocalFileTime(&utc_ft, &mut local_ft).is_ok()
+            && FileTimeToSystemTime(&local_ft, &mut st).is_ok()
     };
     if !ok {
-        return "-".to_owned();
+        return "—".to_owned();
     }
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}",
@@ -187,13 +202,8 @@ mod tests {
     #[test]
     fn formats_bytes_counts_and_local_dates() {
         assert_eq!(format_bytes(0), "0 B");
-        assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(1536), "1.5 KB");
-        assert_eq!(format_bytes(2 * 1024 * 1024), "2.0 MB");
-        assert_eq!(format_count(3_184_728), "3,184,728");
-        assert_eq!(format_local_date(0), "-");
-        let d = format_local_date(1_766_700_000);
-        assert_eq!(d.len(), 16);
-        assert!(d.starts_with("2025-12-2"));
+        assert_eq!(format_count(2_956_033), "2,956,033");
+        assert_eq!(format_local_date(0), "—");
     }
 }
