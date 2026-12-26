@@ -1,4 +1,5 @@
 pub mod memory;
+pub mod mft;
 pub mod ntfs;
 pub mod service;
 pub mod walker;
@@ -161,7 +162,12 @@ pub fn build_index_for_targets(targets: &[String], output_idx: &Path) -> io::Res
         let drives = ntfs::list_fixed_ntfs_drives();
         let results: Vec<(char, io::Result<ntfs::ScannedNtfsVolume>)> = drives
             .par_iter()
-            .map(|&d| (d, ntfs::scan_ntfs_volume(d)))
+            .map(|&d| {
+                // Prefer raw $MFT parsing (real file sizes + real LastWriteTime timestamps);
+                // fall back transparently to FSCTL_ENUM_USN_DATA if raw $MFT fails.
+                let res = mft::scan_raw_mft_volume(d).or_else(|_| ntfs::scan_ntfs_volume(d));
+                (d, res)
+            })
             .collect();
 
         let any_ok = results.iter().any(|(_, r)| r.is_ok());
@@ -203,7 +209,9 @@ pub fn build_index_for_targets(targets: &[String], output_idx: &Path) -> io::Res
                 let trimmed = t.trim().trim_end_matches(['\\', '/']);
                 if trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' {
                     let d = trimmed.as_bytes()[0].to_ascii_uppercase() as char;
-                    if let Ok(vol) = ntfs::scan_ntfs_volume(d) {
+                    if let Ok(vol) =
+                        mft::scan_raw_mft_volume(d).or_else(|_| ntfs::scan_ntfs_volume(d))
+                    {
                         return (true, Ok(vol));
                     }
                     let root = format!("{d}:\\");

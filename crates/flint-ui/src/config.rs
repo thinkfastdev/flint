@@ -98,6 +98,8 @@ pub struct AppConfig {
     pub path_col_ratio: f32,
     pub recent_queries: Vec<String>,
     pub bookmarks: Vec<String>,
+    /// Local frecency table: `(full_path, open_count)` — promotes files you open often.
+    pub frequent_paths: Vec<(String, u32)>,
 }
 
 impl Default for AppConfig {
@@ -111,6 +113,7 @@ impl Default for AppConfig {
             path_col_ratio: 0.44,
             recent_queries: Vec::new(),
             bookmarks: Vec::new(),
+            frequent_paths: Vec::new(),
         }
     }
 }
@@ -169,6 +172,32 @@ impl AppConfig {
         }
     }
 
+    pub fn record_open(&mut self, full_path: &str) {
+        if full_path.is_empty() || full_path.contains('\n') || full_path.contains('\r') {
+            return;
+        }
+        if let Some(entry) = self
+            .frequent_paths
+            .iter_mut()
+            .find(|(p, _)| p.eq_ignore_ascii_case(full_path))
+        {
+            entry.1 = entry.1.saturating_add(1);
+        } else {
+            self.frequent_paths.push((full_path.to_owned(), 1));
+        }
+        self.frequent_paths
+            .sort_unstable_by_key(|b| std::cmp::Reverse(b.1));
+        self.frequent_paths.truncate(200);
+    }
+
+    pub fn frecency_bonus(&self, full_path: &str) -> i32 {
+        self.frequent_paths
+            .iter()
+            .find(|(p, _)| p.eq_ignore_ascii_case(full_path))
+            .map(|(_, c)| (*c as i32 * 40).min(400))
+            .unwrap_or(0)
+    }
+
     pub fn is_bookmarked(&self, query: &str) -> bool {
         let q = query.trim();
         !q.is_empty() && self.bookmarks.iter().any(|b| b.eq_ignore_ascii_case(q))
@@ -202,6 +231,14 @@ impl AppConfig {
                 "bookmark" if !v.is_empty() && cfg.bookmarks.len() < 20 => {
                     cfg.bookmarks.push(v.to_owned());
                 }
+                "freq" if cfg.frequent_paths.len() < 200 => {
+                    if let Some((cnt_s, path)) = v.split_once('|')
+                        && let Ok(cnt) = cnt_s.parse::<u32>()
+                        && !path.is_empty()
+                    {
+                        cfg.frequent_paths.push((path.to_owned(), cnt));
+                    }
+                }
                 _ => {}
             }
         }
@@ -229,6 +266,11 @@ impl AppConfig {
                 out.push_str(&format!("bookmark={b}\n"));
             }
         }
+        for (p, cnt) in &self.frequent_paths {
+            if !p.contains('\n') && !p.contains('\r') {
+                out.push_str(&format!("freq={cnt}|{p}\n"));
+            }
+        }
         out
     }
 }
@@ -249,6 +291,8 @@ mod tests {
         cfg.record_recent("ext:rs");
         assert!(cfg.toggle_bookmark("ext:rs main"));
         assert!(cfg.is_bookmarked("ext:rs main"));
+        cfg.record_open(r"E:\Coding\FileSearch\Cargo.toml");
+        cfg.record_open(r"E:\Coding\FileSearch\Cargo.toml");
 
         let parsed = AppConfig::parse(&cfg.serialize());
         assert_eq!(parsed.theme, ThemePref::Light);
@@ -256,5 +300,9 @@ mod tests {
         assert!(parsed.show_preview);
         assert_eq!(parsed.recent_queries, vec!["ext:rs", "cargo.toml"]);
         assert_eq!(parsed.bookmarks, vec!["ext:rs main"]);
+        assert_eq!(
+            parsed.frecency_bonus(r"E:\Coding\FileSearch\Cargo.toml"),
+            80
+        );
     }
 }

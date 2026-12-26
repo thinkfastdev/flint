@@ -82,7 +82,7 @@ pub fn list_fixed_ntfs_drives() -> Vec<char> {
     drives
 }
 
-struct OwnedHandle(HANDLE);
+pub(crate) struct OwnedHandle(pub(crate) HANDLE);
 // SAFETY: Win32 file/volume handles are process-global kernel handles safe to move across threads.
 unsafe impl Send for OwnedHandle {}
 impl Drop for OwnedHandle {

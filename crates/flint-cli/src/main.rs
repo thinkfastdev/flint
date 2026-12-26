@@ -1,9 +1,12 @@
+mod mcp;
+
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use flint_core::format::ROOT_PARENT;
 use flint_core::{
     FlintIndex, IndexBuilder, RawEntry, SearchOptions, SortField, SortOrder, VolumeMeta,
+    search_content,
 };
 use flint_ntfs::build_index_for_targets;
 use flint_ntfs::memory::{current_process_memory, trim_working_set};
@@ -31,6 +34,7 @@ fn main() {
         "bench" => cmd_bench(&args[1..]),
         "update" => cmd_update(&args[1..]),
         "service" => cmd_service(&args[1..]),
+        "mcp" => cmd_mcp(&args[1..]),
         _ => cmd_search(&args),
     };
     if code != 0 {
@@ -57,6 +61,9 @@ fn print_help() {
     );
     println!("  fl update [--check] [--repo R]  Check or install latest GitHub Release");
     println!("  fl service <install|uninstall|status>  Manage read-only NTFS Windows Service");
+    println!(
+        "  fl mcp [--index P]              Run stdio MCP server (search_files, search_content)"
+    );
     println!("  fl --version                    Print installed FLINT version");
     println!();
     println!("SEARCH OPTIONS:");
@@ -75,6 +82,7 @@ fn print_help() {
     println!("  size:>10mb dm:today    Size & modified date filters");
     println!("  path:coding *.rs       Path match + wildcard");
     println!("  regex:^flint.*\\.rs$    Linear-time regex");
+    println!("  content:UsnReader      Search text inside matched files");
     println!("  ~flsrch                Explicit fuzzy search");
 }
 
@@ -123,6 +131,16 @@ fn cmd_index(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+fn cmd_mcp(args: &[String]) -> i32 {
+    let mut index_path = default_index_path();
+    if let Some(pos) = args.iter().position(|a| a == "--index")
+        && let Some(p) = args.get(pos + 1)
+    {
+        index_path = PathBuf::from(p);
+    }
+    mcp::serve_mcp_stdio(&index_path)
 }
 
 fn cmd_service(args: &[String]) -> i32 {
@@ -370,7 +388,69 @@ fn cmd_search(args: &[String]) -> i32 {
     };
     let open_us = open_start.elapsed().as_micros();
 
-    let query = query_parts.join(" ");
+    let joined = query_parts.join(" ");
+    let mut file_parts = Vec::new();
+    let mut content_needle: Option<String> = None;
+    for part in split_query_tokens(&joined) {
+        if let Some(val) = part.strip_prefix("content:") {
+            let cleaned = val.trim_matches('"');
+            if !cleaned.is_empty() {
+                content_needle = Some(cleaned.to_owned());
+            }
+        } else {
+            file_parts.push(part);
+        }
+    }
+
+    if let Some(needle) = content_needle {
+        let fq = file_parts.join(" ");
+        let cand_opts = SearchOptions {
+            limit: 1000,
+            auto_fuzzy_fallback: false,
+            ..SearchOptions::default()
+        };
+        let resp = match idx.search(&fq, cand_opts) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("Query error: {e}");
+                return 2;
+            }
+        };
+        let paths: Vec<String> = resp
+            .hits
+            .into_iter()
+            .filter(|h| !h.is_dir)
+            .map(|h| h.full_path)
+            .collect();
+        let t0 = Instant::now();
+        let max_hits = if opts.limit == 0 { 200 } else { opts.limit };
+        let matches = search_content(&paths, &needle, max_hits);
+        let content_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        for m in &matches {
+            if json_mode {
+                println!(
+                    "{{\"path\":{},\"line\":{},\"text\":{}}}",
+                    json_escape(&m.path),
+                    m.line_no,
+                    json_escape(&m.line_text)
+                );
+            } else {
+                println!("{}:{}: {}", m.path, m.line_no, m.line_text);
+            }
+        }
+        if show_stats {
+            eprintln!(
+                "flint content: {} line matches across {} candidate files in {:.2} ms (index {:.2} ms)",
+                matches.len(),
+                paths.len(),
+                content_ms,
+                resp.stats.elapsed_us as f64 / 1000.0
+            );
+        }
+        return 0;
+    }
+
+    let query = file_parts.join(" ");
     let resp = match idx.search(&query, opts) {
         Ok(r) => r,
         Err(e) => {
@@ -706,6 +786,30 @@ fn generate_realistic_index(target_count: usize, out_path: &Path) -> std::io::Re
 
     b.build_to_file(out_path)?;
     Ok(())
+}
+
+fn split_query_tokens(input: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    for ch in input.chars() {
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+                cur.push(ch);
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
 }
 
 fn fmt_num(n: usize) -> String {

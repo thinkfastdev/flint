@@ -648,7 +648,18 @@ impl AppState {
         };
         match idx.search(&full_query, opts) {
             Ok(resp) => {
-                self.hits = resp.hits;
+                let mut hits = resp.hits;
+                // Apply local frecency boost when sorting by relevance so opened files rise to top.
+                if self.sort_by == SortField::Score && !self.cfg.frequent_paths.is_empty() {
+                    for h in &mut hits {
+                        h.score += self.cfg.frecency_bonus(&h.full_path);
+                    }
+                    hits.sort_unstable_by(|a, b| match self.sort_order {
+                        SortOrder::Desc => b.score.cmp(&a.score).then_with(|| a.name.cmp(&b.name)),
+                        SortOrder::Asc => a.score.cmp(&b.score).then_with(|| a.name.cmp(&b.name)),
+                    });
+                }
+                self.hits = hits;
                 self.stats = resp.stats;
                 if reset_view {
                     self.selected = 0;
@@ -998,6 +1009,7 @@ impl AppState {
 
     fn show_and_focus(&mut self) {
         self.visible = true;
+        self.sync_preview();
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
             let _ = SetForegroundWindow(self.hwnd);
@@ -1020,6 +1032,9 @@ impl AppState {
             self.cfg.save();
         }
         self.visible = false;
+        // Release Direct2D software framebuffer & WIC preview bitmaps while hidden in tray.
+        // Recreates automatically in ~2 ms when summoned via Alt+Space.
+        self.discard_render_target();
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
@@ -1103,6 +1118,7 @@ impl AppState {
         };
         let path = hit.full_path.clone();
         self.cfg.record_recent(&self.query);
+        self.cfg.record_open(&path);
         self.cfg.save();
         if reveal {
             reveal_in_explorer(self.hwnd, &path);

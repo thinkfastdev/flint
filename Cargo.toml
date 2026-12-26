@@ -10,11 +10,9 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
-authors = ["FLINT Contributors"]
-description = "Native 64-bit Windows file search tool written in Rust."
 
 [workspace.dependencies]
 memchr = "2.7"

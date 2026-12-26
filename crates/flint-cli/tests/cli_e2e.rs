@@ -81,7 +81,21 @@ fn cli_end_to_end_index_search_stats_json_and_errors() {
         .unwrap();
     assert_eq!(bad_re.status.code(), Some(2));
 
-    // 7. Invalid GitHub repo slug rejected cleanly before any network call
+    // 7. Inline content: search works both as single quoted string and separate args
+    let ct = Command::new(fl_bin())
+        .args([
+            "ext:rs content:\"pub fn run\"",
+            "--stats",
+            "--index",
+            idx.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(ct.status.success());
+    let ct_out = String::from_utf8_lossy(&ct.stdout);
+    assert!(ct_out.contains("engine.rs:1:"));
+
+    // 8. Invalid GitHub repo slug rejected cleanly before any network call
     let bad_upd = Command::new(fl_bin())
         .args(["update", "--check", "--repo", "not-a-valid-slug"])
         .output()

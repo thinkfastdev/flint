@@ -323,6 +323,93 @@ fn real_project_file_outranks_hundreds_of_cargo_registry_copies() {
 }
 
 #[test]
+fn path_bitset_includes_intermediate_subdirectories() {
+    let mut b = IndexBuilder::new();
+    let v = b.add_volume(VolumeMeta::new("E:", b'E', true));
+    let root = b.push_entry(RawEntry {
+        parent: ROOT_PARENT,
+        name: "E:".into(),
+        volume_id: v,
+        is_dir: true,
+        is_hidden: false,
+        is_system: false,
+        size: 0,
+        mtime_secs: 1_760_000_000,
+    });
+    let fs = b.push_entry(RawEntry {
+        parent: root,
+        name: "FileSearch".into(),
+        volume_id: v,
+        is_dir: true,
+        is_hidden: false,
+        is_system: false,
+        size: 0,
+        mtime_secs: 1_760_000_000,
+    });
+    let crates = b.push_entry(RawEntry {
+        parent: fs,
+        name: "crates".into(),
+        volume_id: v,
+        is_dir: true,
+        is_hidden: false,
+        is_system: false,
+        size: 0,
+        mtime_secs: 1_760_000_000,
+    });
+    let core = b.push_entry(RawEntry {
+        parent: crates,
+        name: "flint-core".into(),
+        volume_id: v,
+        is_dir: true,
+        is_hidden: false,
+        is_system: false,
+        size: 0,
+        mtime_secs: 1_760_000_000,
+    });
+    let src = b.push_entry(RawEntry {
+        parent: core,
+        name: "src".into(),
+        volume_id: v,
+        is_dir: true,
+        is_hidden: false,
+        is_system: false,
+        size: 0,
+        mtime_secs: 1_760_000_000,
+    });
+    b.push_entry(RawEntry {
+        parent: src,
+        name: "lib.rs".into(),
+        volume_id: v,
+        is_dir: false,
+        is_hidden: false,
+        is_system: false,
+        size: 100,
+        mtime_secs: 1_760_000_000,
+    });
+
+    let p = unique_tmp_idx("path_subdirs");
+    b.build_to_file(&p).unwrap();
+    let idx = FlintIndex::open(&p).unwrap();
+    let res = idx
+        .search(
+            r"path:FileSearch\crates",
+            SearchOptions {
+                limit: 0,
+                ..SearchOptions::default()
+            },
+        )
+        .unwrap();
+    let paths: Vec<&str> = res.hits.iter().map(|h| h.full_path.as_str()).collect();
+    // Should include crates, flint-core, src, AND lib.rs (4 total!)
+    assert_eq!(paths.len(), 4, "got: {paths:?}");
+    assert!(paths.contains(&r"E:\FileSearch\crates\flint-core"));
+    assert!(paths.contains(&r"E:\FileSearch\crates\flint-core\src"));
+
+    drop(idx);
+    let _ = std::fs::remove_file(p);
+}
+
+#[test]
 fn corrupt_and_truncated_index_files_are_rejected_cleanly() {
     let p = unique_tmp_idx("corrupt");
 
