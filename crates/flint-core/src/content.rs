@@ -5,6 +5,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use memchr::memmem;
 use rayon::prelude::*;
@@ -36,10 +37,20 @@ pub fn search_content(
     let needle_lower = fold_unicode_lower(needle);
     let is_ascii = needle_lower.is_ascii();
     let finder = memmem::Finder::new(needle_lower.as_bytes());
+    let found_total = AtomicUsize::new(0);
 
     let mut matches: Vec<ContentMatch> = candidate_paths
         .par_iter()
-        .flat_map_iter(|path| scan_single_file(path, &finder, is_ascii, 5))
+        .flat_map_iter(|path| {
+            if found_total.load(Ordering::Relaxed) >= max_matches {
+                return Vec::new();
+            }
+            let hits = scan_single_file(path, &finder, is_ascii, 5);
+            if !hits.is_empty() {
+                found_total.fetch_add(hits.len(), Ordering::Relaxed);
+            }
+            hits
+        })
         .collect();
 
     matches.sort_unstable_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line_no.cmp(&b.line_no)));

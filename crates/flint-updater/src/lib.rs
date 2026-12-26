@@ -6,6 +6,7 @@
 //! - Atomic Windows `.exe` self-swap (`exe` -> `exe.old`, `exe.new` -> `exe`, auto-cleaned next launch).
 
 pub mod http;
+pub mod json;
 pub mod sha256;
 
 use std::cmp::Ordering;
@@ -143,6 +144,19 @@ pub fn check_for_update(repo: &str, current_version: &str) -> io::Result<UpdateC
     }
 }
 
+/// Fetches `SHA256SUMS.txt` once for a release so multi-binary updates avoid redundant HTTPS calls.
+pub fn fetch_sha256sums(release: &ReleaseInfo) -> io::Result<Option<String>> {
+    let Some(sum_asset) = release
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
+    else {
+        return Ok(None);
+    };
+    let sum_bytes = http::https_get(&sum_asset.download_url, "application/octet-stream")?;
+    Ok(Some(String::from_utf8_lossy(&sum_bytes).into_owned()))
+}
+
 /// Downloads `asset_name` (e.g., `"flint.exe"` or `"fl.exe"`), verifies its SHA-256 against
 /// `SHA256SUMS.txt` from the release, and atomically replaces `target_exe`.
 pub fn download_and_install(
@@ -150,6 +164,24 @@ pub fn download_and_install(
     asset_name: &str,
     target_exe: &Path,
     allow_unverified: bool,
+) -> io::Result<InstallOutcome> {
+    let sums = fetch_sha256sums(release)?;
+    download_and_install_with_sums(
+        release,
+        asset_name,
+        target_exe,
+        allow_unverified,
+        sums.as_deref(),
+    )
+}
+
+/// Same as [`download_and_install`], reusing an already-fetched `SHA256SUMS.txt` body.
+pub fn download_and_install_with_sums(
+    release: &ReleaseInfo,
+    asset_name: &str,
+    target_exe: &Path,
+    allow_unverified: bool,
+    sha256sums_text: Option<&str>,
 ) -> io::Result<InstallOutcome> {
     let asset = release
         .assets
@@ -165,19 +197,7 @@ pub fn download_and_install(
             )
         })?;
 
-    // Fetch SHA256SUMS.txt unless explicitly waived.
-    let expected_hash = match release
-        .assets
-        .iter()
-        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
-    {
-        Some(sum_asset) => {
-            let sum_bytes = http::https_get(&sum_asset.download_url, "application/octet-stream")?;
-            let sum_text = String::from_utf8_lossy(&sum_bytes);
-            parse_sha256sums(&sum_text, asset_name)
-        }
-        None => None,
-    };
+    let expected_hash = sha256sums_text.and_then(|t| parse_sha256sums(t, asset_name));
 
     if expected_hash.is_none() && !allow_unverified {
         return Err(io::Error::new(
@@ -287,37 +307,40 @@ pub fn parse_sha256sums(text: &str, asset_name: &str) -> Option<String> {
     None
 }
 
-/// Minimal, zero-dependency parser for GitHub `/releases/latest` JSON payload.
-pub fn parse_github_release_json(json: &str) -> io::Result<ReleaseInfo> {
-    let tag_name = extract_json_string(json, "tag_name").ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "missing 'tag_name' in GitHub release JSON",
-        )
-    })?;
+/// Strict parser for GitHub `/releases/latest` JSON payload using shared [`json::JsonValue`].
+pub fn parse_github_release_json(raw: &str) -> io::Result<ReleaseInfo> {
+    let doc = json::JsonValue::parse(raw)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("invalid JSON: {e}")))?;
+    let tag_name = doc
+        .get_str("tag_name")
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "missing 'tag_name' in GitHub release JSON",
+            )
+        })?
+        .to_owned();
     let version = SemVer::parse(&tag_name).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("unparseable SemVer tag '{tag_name}'"),
         )
     })?;
-    let html_url = extract_json_string(json, "html_url").unwrap_or_default();
+    let html_url = doc.get_str("html_url").unwrap_or_default().to_owned();
 
     let mut assets = Vec::new();
-    if let Some(assets_start) = json.find("\"assets\"")
-        && let Some(bracket) = json[assets_start..].find('[')
-    {
-        let mut slice = &json[assets_start + bracket..];
-        while let Some(url_key) = slice.find("\"browser_download_url\"") {
-            let before = &slice[..url_key];
-            let name = extract_last_json_string(before, "name").unwrap_or_default();
-            let after_key = &slice[url_key..];
-            let download_url =
-                extract_json_string(after_key, "browser_download_url").unwrap_or_default();
-            if !name.is_empty() && !download_url.is_empty() {
-                assets.push(ReleaseAsset { name, download_url });
+    if let Some(arr) = doc.get("assets").and_then(json::JsonValue::as_array) {
+        for item in arr {
+            if let (Some(name), Some(download_url)) =
+                (item.get_str("name"), item.get_str("browser_download_url"))
+                && !name.is_empty()
+                && !download_url.is_empty()
+            {
+                assets.push(ReleaseAsset {
+                    name: name.to_owned(),
+                    download_url: download_url.to_owned(),
+                });
             }
-            slice = &slice[url_key + "\"browser_download_url\"".len()..];
         }
     }
 
@@ -327,81 +350,6 @@ pub fn parse_github_release_json(json: &str) -> io::Result<ReleaseInfo> {
         html_url,
         assets,
     })
-}
-
-fn extract_json_string(src: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    let pos = src.find(&needle)?;
-    parse_string_after_colon(&src[pos + needle.len()..])
-}
-
-fn extract_last_json_string(src: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    let pos = src.rfind(&needle)?;
-    parse_string_after_colon(&src[pos + needle.len()..])
-}
-
-fn parse_string_after_colon(s: &str) -> Option<String> {
-    let colon = s.find(':')?;
-    let rest = s[colon + 1..].trim_start();
-    let mut chars = rest.chars();
-    if chars.next()? != '"' {
-        return None;
-    }
-    let mut out = String::new();
-    let mut escaped = false;
-    while let Some(ch) = chars.next() {
-        if escaped {
-            match ch {
-                '"' => out.push('"'),
-                '\\' => out.push('\\'),
-                '/' => out.push('/'),
-                'n' => out.push('\n'),
-                'r' => out.push('\r'),
-                't' => out.push('\t'),
-                'u' => {
-                    if let Some(c) = parse_unicode_escape(&mut chars) {
-                        out.push(c);
-                    }
-                }
-                other => out.push(other),
-            }
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '"' {
-            return Some(out);
-        } else {
-            out.push(ch);
-        }
-    }
-    None
-}
-
-fn parse_unicode_escape(chars: &mut std::str::Chars<'_>) -> Option<char> {
-    let read_hex4 = |it: &mut std::str::Chars<'_>| -> Option<u16> {
-        let mut val = 0u16;
-        for _ in 0..4 {
-            let d = it.next()?.to_digit(16)? as u16;
-            val = (val << 4) | d;
-        }
-        Some(val)
-    };
-    let u1 = read_hex4(chars)?;
-    if (0xD800..=0xDBFF).contains(&u1) {
-        let mut peek = chars.clone();
-        if peek.next() == Some('\\')
-            && peek.next() == Some('u')
-            && let Some(u2) = read_hex4(&mut peek)
-            && (0xDC00..=0xDFFF).contains(&u2)
-        {
-            *chars = peek;
-            let cp = 0x10000 + (((u1 - 0xD800) as u32) << 10) + ((u2 - 0xDC00) as u32);
-            return char::from_u32(cp);
-        }
-        return None;
-    }
-    char::from_u32(u1 as u32)
 }
 
 #[cfg(test)]

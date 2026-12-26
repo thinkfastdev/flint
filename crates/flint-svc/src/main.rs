@@ -250,6 +250,9 @@ fn handle_command(pipe: HANDLE, cmd: &str) -> String {
         if let Err(reason) = validate_target_path(&out) {
             return format!("ERR {reason}\n");
         }
+        if let Err(reason) = reject_reparse_points(&out) {
+            return format!("ERR {reason}\n");
+        }
         if let Err(e) = verify_caller_can_write(pipe, &out) {
             return format!("ERR access denied for target path: {e}\n");
         }
@@ -285,6 +288,33 @@ fn validate_target_path(path: &Path) -> Result<(), &'static str> {
         if matches!(comp, Component::ParentDir) {
             return Err("parent traversal '..' is not allowed");
         }
+    }
+    Ok(())
+}
+
+fn reject_reparse_points(path: &Path) -> Result<(), &'static str> {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+    for candidate in [
+        path.to_path_buf(),
+        path.with_extension("idx.tmp"),
+        path.with_extension("idx.old"),
+    ] {
+        if let Ok(meta) = std::fs::symlink_metadata(&candidate)
+            && (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        {
+            return Err("reparse points/symlinks are not allowed for target index files");
+        }
+    }
+    let mut cur = path.parent();
+    while let Some(dir) = cur {
+        if let Ok(meta) = std::fs::symlink_metadata(dir)
+            && (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        {
+            return Err("reparse points/junctions are not allowed in target parent path");
+        }
+        cur = dir.parent();
     }
     Ok(())
 }
@@ -333,5 +363,8 @@ mod tests {
         assert!(validate_target_path(Path::new(r"C:\Users\me\..\Windows\evil.idx")).is_err());
         assert!(validate_target_path(Path::new(r"\\attacker\share\flint.idx")).is_err());
         assert!(validate_target_path(Path::new(r"C:\Users\me\evil.exe")).is_err());
+        assert!(
+            reject_reparse_points(Path::new(r"C:\Windows\System32\nonexistent_flint.idx")).is_ok()
+        );
     }
 }

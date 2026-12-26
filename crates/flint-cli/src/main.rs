@@ -11,7 +11,8 @@ use flint_core::{
 use flint_ntfs::build_index_for_targets;
 use flint_ntfs::memory::{current_process_memory, trim_working_set};
 use flint_updater::{
-    UpdateCheck, check_for_update, cleanup_old_binary, download_and_install, resolve_repo,
+    UpdateCheck, check_for_update, cleanup_old_binary, download_and_install_with_sums,
+    fetch_sha256sums, resolve_repo,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -251,13 +252,26 @@ fn cmd_update(args: &[String]) -> i32 {
                 return 1;
             };
             let exe_dir = cur_exe.parent().unwrap_or_else(|| Path::new("."));
+            let sums_text = match fetch_sha256sums(&release) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("Failed to fetch SHA256SUMS.txt: {e}");
+                    return 1;
+                }
+            };
             let mut updated_any = false;
             for bin in ["fl.exe", "flint.exe", "flint-svc.exe"] {
                 let target = exe_dir.join(bin);
                 if !target.exists() && bin != "fl.exe" {
                     continue;
                 }
-                match download_and_install(&release, bin, &target, allow_unverified) {
+                match download_and_install_with_sums(
+                    &release,
+                    bin,
+                    &target,
+                    allow_unverified,
+                    sums_text.as_deref(),
+                ) {
                     Ok(out) => {
                         updated_any = true;
                         println!(
@@ -392,8 +406,8 @@ fn cmd_search(args: &[String]) -> i32 {
     let mut file_parts = Vec::new();
     let mut content_needle: Option<String> = None;
     for part in split_query_tokens(&joined) {
-        if let Some(val) = part.strip_prefix("content:") {
-            let cleaned = val.trim_matches('"');
+        if part.len() >= 8 && part[..8].eq_ignore_ascii_case("content:") {
+            let cleaned = part[8..].trim_matches('"');
             if !cleaned.is_empty() {
                 content_needle = Some(cleaned.to_owned());
             }
@@ -405,7 +419,7 @@ fn cmd_search(args: &[String]) -> i32 {
     if let Some(needle) = content_needle {
         let fq = file_parts.join(" ");
         let cand_opts = SearchOptions {
-            limit: 1000,
+            limit: 5000,
             auto_fuzzy_fallback: false,
             ..SearchOptions::default()
         };

@@ -6,7 +6,9 @@
 
 mod actions;
 mod config;
+mod draw;
 mod icons;
+mod menus;
 mod preview;
 mod theme;
 
@@ -20,31 +22,27 @@ use flint_core::{
     DeltaEntry, FlintIndex, SearchHit, SearchOptions, SearchStats, SortField, SortOrder,
 };
 use flint_ntfs::build_index_for_targets;
-use flint_ntfs::memory::{current_process_memory, trim_working_set};
+use flint_ntfs::memory::trim_working_set;
 use flint_ntfs::ntfs::UsnEvent;
 use flint_ntfs::open_usn_readers;
 use flint_updater::{
-    ReleaseInfo, UpdateCheck, check_for_update, cleanup_old_binary, download_and_install,
-    resolve_repo,
+    ReleaseInfo, UpdateCheck, check_for_update, cleanup_old_binary, download_and_install_with_sums,
+    fetch_sha256sums, resolve_repo,
 };
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_PIXEL_FORMAT,
+    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_ROUND,
-    D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT,
+    D2D1_CAP_STYLE_ROUND, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
+    D2D1_LINE_JOIN_ROUND, D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES,
     D2D1_STROKE_STYLE_PROPERTIES, D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget,
-    ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    ID2D1RenderTarget, ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_HIT_TEST_METRICS, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
-    IDWriteTextLayout,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWriteCreateFactory,
+    IDWriteFactory, IDWriteTextFormat,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
@@ -58,37 +56,44 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, MOD_NOREPEAT, RegisterHotKey, ReleaseCapture, SetCapture, SetFocus,
-    UnregisterHotKey, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F2, VK_F11, VK_NEXT, VK_PRIOR,
-    VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
+    UnregisterHotKey, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F2, VK_F11, VK_NEXT,
+    VK_PRIOR, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CW_USEDEFAULT, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, DispatchMessageW, EN_CHANGE, ES_AUTOHSCROLL, GWLP_USERDATA,
-    GWLP_WNDPROC, GetClientRect, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
-    GetWindowTextLengthW, GetWindowTextW, HICON, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW,
-    IDC_SIZEWE, LoadCursorW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, PostMessageW,
+    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW,
+    EN_CHANGE, ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC, GetClientRect, GetCursorPos,
+    GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, HICON,
+    HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_SIZEWE, LoadCursorW, MSG, PostMessageW,
     PostQuitMessage, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
     SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TrackPopupMenu, TranslateMessage,
-    WM_APP, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFONT, WM_SETICON,
-    WM_SETTINGCHANGE, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
-    WS_VISIBLE,
+    SetWindowTextW, ShowWindow, TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND, WM_CREATE,
+    WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SETFONT, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_SYSKEYDOWN,
+    WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 use windows::core::{Interface, PCWSTR, w};
 
 use actions::{
     add_tray_icon, apply_windows11_mica, copy_to_clipboard, create_flint_icon,
-    delete_to_recycle_bin, open_in_terminal, open_path, pick_export_path, remove_tray_icon,
-    reveal_in_explorer, wide_null,
+    delete_to_recycle_bin, open_path, pick_export_path, remove_tray_icon, reveal_in_explorer,
+    show_properties, wide_null,
 };
 use config::{AppConfig, HotkeyPreset, ThemePref};
+use draw::{
+    draw_close_icon, draw_highlighted_layout, draw_mode_icon, draw_preview_icon, draw_search_icon,
+    draw_settings_icon, draw_star_icon, draw_text_fmt, extract_highlight_terms, fill_rect,
+    fill_round_rect, make_text_format,
+};
 use icons::IconCache;
+use menus::{
+    handle_menu_command, show_bookmarks_menu, show_row_context_menu, show_settings_menu,
+    show_tray_menu,
+};
 use preview::{PreviewContent, load_preview};
 use theme::{Theme, format_bytes, format_count, format_local_date};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_INDEX_READY: u32 = WM_APP + 2;
@@ -98,42 +103,6 @@ const HOTKEY_ID: i32 = 0xF117;
 const EDIT_ID: usize = 1001;
 const RENAME_EDIT_ID: usize = 1002;
 const EM_SETCUEBANNER: u32 = 0x1501;
-
-// Tray menu IDs
-const MENU_OPEN: usize = 2001;
-const MENU_TOGGLE_MODE: usize = 2002;
-const MENU_REINDEX: usize = 2003;
-const MENU_CHECK_UPDATE: usize = 2004;
-const MENU_INSTALL_UPDATE: usize = 2005;
-const MENU_EXIT: usize = 2006;
-
-// Row context menu IDs
-const CTX_OPEN: usize = 3001;
-const CTX_REVEAL: usize = 3002;
-const CTX_TERMINAL: usize = 3003;
-const CTX_RENAME: usize = 3004;
-const CTX_DELETE: usize = 3005;
-const CTX_COPY_PATH: usize = 3006;
-const CTX_COPY_NAME: usize = 3007;
-const CTX_COPY_PARENT: usize = 3008;
-const CTX_EXPORT: usize = 3009;
-
-// Settings menu IDs
-const SET_THEME_SYS: usize = 4001;
-const SET_THEME_DARK: usize = 4002;
-const SET_THEME_LIGHT: usize = 4003;
-const SET_HK_BASE: usize = 4010; // ..4013
-const SET_REINDEX: usize = 4020;
-const SET_EXPORT: usize = 4021;
-const SET_SVC_TOGGLE: usize = 4022;
-const SET_CHECK_UPDATE: usize = 4023;
-const SET_INSTALL_UPDATE: usize = 4024;
-const SET_ABOUT: usize = 4025;
-
-// Bookmarks / recent dropdown IDs
-const BM_TOGGLE_CURRENT: usize = 5001;
-const BM_ITEM_BASE: usize = 5100;
-const REC_ITEM_BASE: usize = 5200;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ViewMode {
@@ -903,13 +872,28 @@ impl AppState {
         let slot = Arc::clone(&self.pending_update);
         let hwnd_raw = self.hwnd.0 as usize;
         std::thread::spawn(move || {
-            let outcome = std::env::current_exe()
-                .map_err(|e| e.to_string())
-                .and_then(|exe| {
-                    download_and_install(&release, "flint.exe", &exe, false)
-                        .map(|o| format!("Updated to v{}. Restart FLINT to apply.", o.version))
-                        .map_err(|e| e.to_string())
-                });
+            let outcome = (|| -> Result<String, String> {
+                let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                let dir = exe.parent().unwrap_or_else(|| Path::new("."));
+                let sums = fetch_sha256sums(&release).map_err(|e| e.to_string())?;
+                let mut version_out = release.tag_name.clone();
+                for bin in ["flint.exe", "fl.exe", "flint-svc.exe"] {
+                    let target = dir.join(bin);
+                    if !target.exists() && bin != "flint.exe" {
+                        continue;
+                    }
+                    let res = download_and_install_with_sums(
+                        &release,
+                        bin,
+                        &target,
+                        false,
+                        sums.as_deref(),
+                    )
+                    .map_err(|e| format!("{bin}: {e}"))?;
+                    version_out = format!("v{}", res.version);
+                }
+                Ok(format!("Updated to {version_out}. Restart FLINT to apply."))
+            })();
             if let Ok(mut g) = slot.lock() {
                 *g = Some(UpdateJobResult::Installed(outcome));
             }
@@ -1655,11 +1639,16 @@ impl AppState {
                     t.text_secondary,
                 );
             } else if self.hits.is_empty() {
+                let msg = if self.query.trim().is_empty() {
+                    "Type to search. Tab: table  |  Ctrl+P: preview  |  Ctrl+,: settings"
+                } else {
+                    "No matching items. Try ext:rs, size:>10mb, dm:today, or ~fuzzy."
+                };
                 draw_text_fmt(
                     &rt,
                     &self.fmt_name,
                     &brush,
-                    "No matching items.",
+                    msg,
                     D2D_RECT_F {
                         left: 20.0,
                         top: list_top + 20.0,
@@ -2126,575 +2115,6 @@ impl AppState {
     }
 }
 
-fn make_text_format(
-    dw: &IDWriteFactory,
-    face: &str,
-    size: f32,
-    weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT,
-    align: windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT,
-    nowrap_ellipsis: bool,
-) -> Option<IDWriteTextFormat> {
-    let face_w = wide_null(face);
-    let locale_w = wide_null("en-us");
-    let fmt = unsafe {
-        dw.CreateTextFormat(
-            PCWSTR(face_w.as_ptr()),
-            None,
-            weight,
-            DWRITE_FONT_STYLE_NORMAL,
-            DWRITE_FONT_STRETCH_NORMAL,
-            size,
-            PCWSTR(locale_w.as_ptr()),
-        )
-    }
-    .ok()?;
-    unsafe {
-        let _ = fmt.SetTextAlignment(align);
-        let _ = fmt.SetParagraphAlignment(if nowrap_ellipsis {
-            DWRITE_PARAGRAPH_ALIGNMENT_CENTER
-        } else {
-            windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT_NEAR
-        });
-        if nowrap_ellipsis {
-            let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            let trimming = DWRITE_TRIMMING {
-                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                ..Default::default()
-            };
-            if let Ok(sign) = dw.CreateEllipsisTrimmingSign(&fmt) {
-                let _ = fmt.SetTrimming(&trimming, &sign);
-            }
-        }
-    }
-    Some(fmt)
-}
-
-unsafe fn fill_rect(
-    rt: &ID2D1HwndRenderTarget,
-    brush: &ID2D1SolidColorBrush,
-    l: f32,
-    t: f32,
-    r: f32,
-    b: f32,
-    color: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
-) {
-    unsafe {
-        brush.SetColor(&color);
-        rt.FillRectangle(
-            &D2D_RECT_F {
-                left: l,
-                top: t,
-                right: r,
-                bottom: b,
-            },
-            brush,
-        );
-    }
-}
-
-unsafe fn fill_round_rect(
-    rt: &ID2D1HwndRenderTarget,
-    brush: &ID2D1SolidColorBrush,
-    rect: D2D_RECT_F,
-    radius: f32,
-    color: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
-) {
-    unsafe {
-        brush.SetColor(&color);
-        rt.FillRoundedRectangle(
-            &D2D1_ROUNDED_RECT {
-                rect,
-                radiusX: radius,
-                radiusY: radius,
-            },
-            brush,
-        );
-    }
-}
-
-unsafe fn draw_text_fmt(
-    rt: &ID2D1HwndRenderTarget,
-    fmt: &IDWriteTextFormat,
-    brush: &ID2D1SolidColorBrush,
-    text: &str,
-    rect: D2D_RECT_F,
-    color: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
-) {
-    let utf16: Vec<u16> = text.encode_utf16().collect();
-    unsafe {
-        brush.SetColor(&color);
-        rt.DrawText(
-            &utf16,
-            fmt,
-            &rect,
-            brush,
-            D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-            windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
-        );
-    }
-}
-
-/// Renders a single ellipsized `IDWriteTextLayout` with crisp translucent highlight pills
-/// drawn underneath matched characters (exact UTF-16 hit-testing, zero double-ellipsis!).
-#[allow(clippy::too_many_arguments)]
-unsafe fn draw_highlighted_layout(
-    rt: &ID2D1HwndRenderTarget,
-    dw: &IDWriteFactory,
-    fmt: &IDWriteTextFormat,
-    brush: &ID2D1SolidColorBrush,
-    text: &str,
-    terms: &[String],
-    rect: D2D_RECT_F,
-    base_color: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
-    match_text: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
-    match_bg: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
-) {
-    let max_w = (rect.right - rect.left).max(1.0);
-    let max_h = (rect.bottom - rect.top).max(1.0);
-    if terms.is_empty() {
-        unsafe { draw_text_fmt(rt, fmt, brush, text, rect, base_color) };
-        return;
-    }
-
-    let utf16: Vec<u16> = text.encode_utf16().collect();
-    let Ok(layout): Result<IDWriteTextLayout, _> =
-        (unsafe { dw.CreateTextLayout(&utf16, fmt, max_w, max_h) })
-    else {
-        unsafe { draw_text_fmt(rt, fmt, brush, text, rect, base_color) };
-        return;
-    };
-
-    let ranges = find_utf16_match_ranges(text, terms);
-    unsafe {
-        if !ranges.is_empty() {
-            brush.SetColor(&match_bg);
-            for (start, len) in &ranges {
-                let mut metrics = [DWRITE_HIT_TEST_METRICS::default(); 4];
-                let mut actual = 0u32;
-                let _ = layout.HitTestTextRange(
-                    *start,
-                    *len,
-                    rect.left,
-                    rect.top,
-                    Some(&mut metrics),
-                    &mut actual,
-                );
-                for m in &metrics[..actual.min(4) as usize] {
-                    if m.left < rect.right {
-                        let mr = D2D_RECT_F {
-                            left: m.left - 1.5,
-                            top: m.top + 3.0,
-                            right: (m.left + m.width + 1.5).min(rect.right),
-                            bottom: (m.top + m.height - 3.0).max(m.top + 4.0),
-                        };
-                        rt.FillRoundedRectangle(
-                            &D2D1_ROUNDED_RECT {
-                                rect: mr,
-                                radiusX: 3.0,
-                                radiusY: 3.0,
-                            },
-                            brush,
-                        );
-                    }
-                }
-                let _ = layout.SetFontWeight(
-                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_RANGE {
-                        startPosition: *start,
-                        length: *len,
-                    },
-                );
-            }
-            brush.SetColor(&match_text);
-        } else {
-            brush.SetColor(&base_color);
-        }
-
-        rt.DrawTextLayout(
-            D2D_POINT_2F {
-                x: rect.left,
-                y: rect.top,
-            },
-            &layout,
-            brush,
-            D2D1_DRAW_TEXT_OPTIONS_CLIP,
-        );
-    }
-}
-
-/// Maps contiguous (or fuzzy subsequence) matches to `(utf16_start, utf16_len)` ranges.
-fn find_utf16_match_ranges(text: &str, terms: &[String]) -> Vec<(u32, u32)> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut hi = vec![false; chars.len()];
-    let folded: Vec<char> = chars
-        .iter()
-        .map(|&c| {
-            if c == '\u{0130}' {
-                'i'
-            } else {
-                c.to_lowercase().next().unwrap_or(c)
-            }
-        })
-        .collect();
-
-    for term in terms {
-        let tc: Vec<char> = term.chars().collect();
-        if tc.is_empty() || tc.len() > folded.len() {
-            continue;
-        }
-        let mut found = false;
-        let mut s = 0usize;
-        while s + tc.len() <= folded.len() {
-            if folded[s..s + tc.len()] == tc[..] {
-                for slot in &mut hi[s..s + tc.len()] {
-                    *slot = true;
-                }
-                found = true;
-                s += tc.len();
-            } else {
-                s += 1;
-            }
-        }
-        if !found {
-            let mut ti = 0usize;
-            let mut matched_idx = Vec::with_capacity(tc.len());
-            for (ci, &ch) in folded.iter().enumerate() {
-                if ti < tc.len() && ch == tc[ti] {
-                    matched_idx.push(ci);
-                    ti += 1;
-                }
-            }
-            if ti == tc.len() {
-                for ci in matched_idx {
-                    hi[ci] = true;
-                }
-            }
-        }
-    }
-
-    let mut out = Vec::new();
-    let mut u16_pos = 0u32;
-    let mut i = 0usize;
-    while i < chars.len() {
-        let c_len = chars[i].len_utf16() as u32;
-        if hi[i] {
-            let start = u16_pos;
-            let mut run_len = 0u32;
-            while i < chars.len() && hi[i] {
-                run_len += chars[i].len_utf16() as u32;
-                i += 1;
-            }
-            out.push((start, run_len));
-            u16_pos += run_len;
-        } else {
-            u16_pos += c_len;
-            i += 1;
-        }
-    }
-    out
-}
-
-// --- Crisp 1.3px Vector Header Icons (Direct2D primitives, zero external assets) ---
-
-unsafe fn draw_search_icon(
-    rt: &ID2D1HwndRenderTarget,
-    brush: &ID2D1SolidColorBrush,
-    cx: f32,
-    cy: f32,
-    color: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
-    stroke: Option<&ID2D1StrokeStyle>,
-) {
-    unsafe {
-        brush.SetColor(&color);
-        rt.DrawEllipse(
-            &windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
-                point: D2D_POINT_2F {
-                    x: cx - 1.5,
-                    y: cy - 1.5,
-                },
-                radiusX: 5.5,
-                radiusY: 5.5,
-            },
-            brush,
-            1.4,
-            stroke,
-        );
-        rt.DrawLine(
-            D2D_POINT_2F {
-                x: cx + 2.6,
-                y: cy + 2.6,
-            },
-            D2D_POINT_2F {
-                x: cx + 6.5,
-                y: cy + 6.5,
-            },
-            brush,
-            1.4,
-            stroke,
-        );
-    }
-}
-
-unsafe fn draw_close_icon(
-    rt: &ID2D1HwndRenderTarget,
-    brush: &ID2D1SolidColorBrush,
-    cx: f32,
-    cy: f32,
-    color: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
-    stroke: Option<&ID2D1StrokeStyle>,
-) {
-    unsafe {
-        brush.SetColor(&color);
-        rt.DrawLine(
-            D2D_POINT_2F {
-                x: cx - 4.0,
-                y: cy - 4.0,
-            },
-            D2D_POINT_2F {
-                x: cx + 4.0,
-                y: cy + 4.0,
-            },
-            brush,
-            1.4,
-            stroke,
-        );
-        rt.DrawLine(
-            D2D_POINT_2F {
-                x: cx + 4.0,
-                y: cy - 4.0,
-            },
-            D2D_POINT_2F {
-                x: cx - 4.0,
-                y: cy + 4.0,
-            },
-            brush,
-            1.4,
-            stroke,
-        );
-    }
-}
-
-unsafe fn draw_preview_icon(
-    rt: &ID2D1HwndRenderTarget,
-    brush: &ID2D1SolidColorBrush,
-    cx: f32,
-    cy: f32,
-    color: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
-    stroke: Option<&ID2D1StrokeStyle>,
-) {
-    unsafe {
-        brush.SetColor(&color);
-        let r = D2D_RECT_F {
-            left: cx - 6.5,
-            top: cy - 5.0,
-            right: cx + 6.5,
-            bottom: cy + 5.0,
-        };
-        rt.DrawRoundedRectangle(
-            &D2D1_ROUNDED_RECT {
-                rect: r,
-                radiusX: 1.5,
-                radiusY: 1.5,
-            },
-            brush,
-            1.25,
-            stroke,
-        );
-        rt.DrawLine(
-            D2D_POINT_2F {
-                x: cx + 1.5,
-                y: cy - 5.0,
-            },
-            D2D_POINT_2F {
-                x: cx + 1.5,
-                y: cy + 5.0,
-            },
-            brush,
-            1.25,
-            stroke,
-        );
-    }
-}
-
-unsafe fn draw_mode_icon(
-    rt: &ID2D1HwndRenderTarget,
-    brush: &ID2D1SolidColorBrush,
-    cx: f32,
-    cy: f32,
-    is_table: bool,
-    color: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
-    stroke: Option<&ID2D1StrokeStyle>,
-) {
-    unsafe {
-        brush.SetColor(&color);
-        if is_table {
-            // 3 stacked horizontal lines (Table view active)
-            for dy in [-4.0f32, 0.0, 4.0] {
-                rt.DrawLine(
-                    D2D_POINT_2F {
-                        x: cx - 6.0,
-                        y: cy + dy,
-                    },
-                    D2D_POINT_2F {
-                        x: cx + 6.0,
-                        y: cy + dy,
-                    },
-                    brush,
-                    1.3,
-                    stroke,
-                );
-            }
-        } else {
-            // Expand arrow outline box (click to expand to Table)
-            let r = D2D_RECT_F {
-                left: cx - 6.0,
-                top: cy - 5.0,
-                right: cx + 6.0,
-                bottom: cy + 5.0,
-            };
-            rt.DrawRoundedRectangle(
-                &D2D1_ROUNDED_RECT {
-                    rect: r,
-                    radiusX: 1.5,
-                    radiusY: 1.5,
-                },
-                brush,
-                1.25,
-                stroke,
-            );
-            rt.DrawLine(
-                D2D_POINT_2F {
-                    x: cx - 6.0,
-                    y: cy - 1.5,
-                },
-                D2D_POINT_2F {
-                    x: cx + 6.0,
-                    y: cy - 1.5,
-                },
-                brush,
-                1.1,
-                stroke,
-            );
-        }
-    }
-}
-
-unsafe fn draw_star_icon(
-    rt: &ID2D1HwndRenderTarget,
-    brush: &ID2D1SolidColorBrush,
-    cx: f32,
-    cy: f32,
-    filled: bool,
-    color: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
-    stroke: Option<&ID2D1StrokeStyle>,
-) {
-    unsafe {
-        brush.SetColor(&color);
-        let pts = [
-            D2D_POINT_2F { x: cx, y: cy - 6.0 },
-            D2D_POINT_2F {
-                x: cx + 1.8,
-                y: cy - 1.8,
-            },
-            D2D_POINT_2F {
-                x: cx + 6.2,
-                y: cy - 1.5,
-            },
-            D2D_POINT_2F {
-                x: cx + 2.8,
-                y: cy + 1.4,
-            },
-            D2D_POINT_2F {
-                x: cx + 3.9,
-                y: cy + 5.8,
-            },
-            D2D_POINT_2F { x: cx, y: cy + 3.4 },
-            D2D_POINT_2F {
-                x: cx - 3.9,
-                y: cy + 5.8,
-            },
-            D2D_POINT_2F {
-                x: cx - 2.8,
-                y: cy + 1.4,
-            },
-            D2D_POINT_2F {
-                x: cx - 6.2,
-                y: cy - 1.5,
-            },
-            D2D_POINT_2F {
-                x: cx - 1.8,
-                y: cy - 1.8,
-            },
-        ];
-        for i in 0..pts.len() {
-            rt.DrawLine(pts[i], pts[(i + 1) % pts.len()], brush, 1.15, stroke);
-        }
-        if filled {
-            rt.FillEllipse(
-                &windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
-                    point: D2D_POINT_2F { x: cx, y: cy },
-                    radiusX: 2.2,
-                    radiusY: 2.2,
-                },
-                brush,
-            );
-        }
-    }
-}
-
-unsafe fn draw_settings_icon(
-    rt: &ID2D1HwndRenderTarget,
-    brush: &ID2D1SolidColorBrush,
-    cx: f32,
-    cy: f32,
-    color: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
-    stroke: Option<&ID2D1StrokeStyle>,
-) {
-    unsafe {
-        brush.SetColor(&color);
-        rt.DrawEllipse(
-            &windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
-                point: D2D_POINT_2F { x: cx, y: cy },
-                radiusX: 4.0,
-                radiusY: 4.0,
-            },
-            brush,
-            1.3,
-            stroke,
-        );
-        for i in 0..6 {
-            let a = (i as f32) * std::f32::consts::PI / 3.0;
-            rt.DrawLine(
-                D2D_POINT_2F {
-                    x: cx + a.cos() * 4.2,
-                    y: cy + a.sin() * 4.2,
-                },
-                D2D_POINT_2F {
-                    x: cx + a.cos() * 6.5,
-                    y: cy + a.sin() * 6.5,
-                },
-                brush,
-                1.4,
-                stroke,
-            );
-        }
-    }
-}
-
-fn extract_highlight_terms(query: &str) -> Vec<String> {
-    query
-        .split_whitespace()
-        .filter(|t| !t.starts_with('!') && *t != "|" && !t.contains(':'))
-        .flat_map(|t| {
-            t.trim_matches('"')
-                .trim_start_matches('~')
-                .split(['*', '?'])
-        })
-        .map(fold_unicode_lower)
-        .filter(|t| !t.is_empty())
-        .collect()
-}
-
 fn default_index_path() -> PathBuf {
     if let Some(pos) = std::env::args().position(|a| a == "--index")
         && let Some(p) = std::env::args().nth(pos + 1)
@@ -2909,10 +2329,27 @@ unsafe extern "system" fn edit_subclass_proc(
     }
     let st = unsafe { &mut *ptr };
 
+    if msg == WM_SYSKEYDOWN && wparam.0 as u16 == VK_RETURN.0 {
+        if let Some(hit) = st.hits.get(st.selected) {
+            show_properties(st.hwnd, &hit.full_path);
+        }
+        return LRESULT(0);
+    }
+
     if msg == WM_KEYDOWN {
         let ctrl = unsafe { (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 };
         let shift = unsafe { (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 };
         match wparam.0 as u16 {
+            b if ctrl && b == b'A' as u16 => {
+                unsafe {
+                    SendMessageW(hwnd, 0x00B1 /* EM_SETSEL */, WPARAM(0), LPARAM(-1));
+                }
+                return LRESULT(0);
+            }
+            k if ctrl && k == VK_BACK.0 => {
+                delete_prev_word(hwnd);
+                return LRESULT(0);
+            }
             k if k == VK_DOWN.0 => {
                 st.move_selection(1, shift);
                 return LRESULT(0);
@@ -3437,271 +2874,6 @@ unsafe extern "system" fn wnd_proc(
     }
 }
 
-fn handle_menu_command(st: &mut AppState, id: usize) {
-    match id {
-        MENU_OPEN => st.show_and_focus(),
-        MENU_TOGGLE_MODE => {
-            st.show_and_focus();
-            st.toggle_mode();
-        }
-        MENU_REINDEX | SET_REINDEX => {
-            st.show_and_focus();
-            st.start_background_reindex();
-        }
-        MENU_CHECK_UPDATE | SET_CHECK_UPDATE => {
-            st.show_and_focus();
-            st.start_update_check();
-        }
-        MENU_INSTALL_UPDATE | SET_INSTALL_UPDATE => {
-            st.show_and_focus();
-            st.start_update_install();
-        }
-        MENU_EXIT => unsafe {
-            let _ = DestroyWindow(st.hwnd);
-        },
-        CTX_OPEN => st.execute_selected(false),
-        CTX_REVEAL => st.execute_selected(true),
-        CTX_TERMINAL => {
-            if let Some(hit) = st.hits.get(st.selected) {
-                open_in_terminal(st.hwnd, &hit.full_path, hit.is_dir);
-            }
-        }
-        CTX_RENAME => st.begin_rename(),
-        CTX_DELETE => st.delete_selected(),
-        CTX_COPY_PATH => st.copy_selected_paths(false, false),
-        CTX_COPY_NAME => st.copy_selected_paths(true, false),
-        CTX_COPY_PARENT => st.copy_selected_paths(false, true),
-        CTX_EXPORT | SET_EXPORT => st.export_results(),
-        SET_THEME_SYS => st.apply_theme_pref(ThemePref::System),
-        SET_THEME_DARK => st.apply_theme_pref(ThemePref::Dark),
-        SET_THEME_LIGHT => st.apply_theme_pref(ThemePref::Light),
-        id if (SET_HK_BASE..SET_HK_BASE + HotkeyPreset::ALL.len()).contains(&id) => {
-            st.apply_hotkey(HotkeyPreset::ALL[id - SET_HK_BASE]);
-        }
-        SET_SVC_TOGGLE => {
-            if flint_ntfs::ping_service() {
-                match flint_ntfs::service::uninstall_service() {
-                    Ok(()) => st.status_notice = Some("Service removed".to_owned()),
-                    Err(e) => st.status_notice = Some(format!("Service error: {e}")),
-                }
-            } else if let Ok(cur) = std::env::current_exe() {
-                let svc_exe = cur.parent().unwrap_or(Path::new(".")).join("flint-svc.exe");
-                match flint_ntfs::service::install_and_start_service(&svc_exe) {
-                    Ok(()) => st.status_notice = Some("NTFS service started".to_owned()),
-                    Err(e) => st.status_notice = Some(format!("Run as Admin: {e}")),
-                }
-            }
-            st.invalidate();
-        }
-        SET_ABOUT => {
-            let mem = current_process_memory();
-            let count = st.index.as_ref().map(|i| i.entry_count()).unwrap_or(0);
-            st.status_notice = Some(format!(
-                "FLINT v{VERSION} | {} items | {:.1} MB private RAM",
-                format_count(count),
-                mem.private_bytes as f64 / (1024.0 * 1024.0)
-            ));
-            st.invalidate();
-        }
-        BM_TOGGLE_CURRENT => {
-            let added = st.cfg.toggle_bookmark(&st.query);
-            st.cfg.save();
-            st.status_notice = Some(if added {
-                "Bookmark saved".to_owned()
-            } else {
-                "Bookmark removed".to_owned()
-            });
-            st.invalidate();
-        }
-        id if (BM_ITEM_BASE..BM_ITEM_BASE + 32).contains(&id) => {
-            if let Some(q) = st.cfg.bookmarks.get(id - BM_ITEM_BASE).cloned() {
-                st.set_query_text(&q);
-            }
-        }
-        id if (REC_ITEM_BASE..REC_ITEM_BASE + 32).contains(&id) => {
-            if let Some(q) = st.cfg.recent_queries.get(id - REC_ITEM_BASE).cloned() {
-                st.set_query_text(&q);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn show_row_context_menu(hwnd: HWND, sel_count: usize) {
-    unsafe {
-        let Ok(menu) = CreatePopupMenu() else {
-            return;
-        };
-        let del_label = if sel_count > 1 {
-            format!("Move {sel_count} Items to Recycle Bin\tDel")
-        } else {
-            "Move to Recycle Bin\tDel".to_owned()
-        };
-        append_item(menu, CTX_OPEN, "Open\tEnter", false);
-        append_item(menu, CTX_REVEAL, "Reveal in Explorer\tCtrl+Enter", false);
-        append_item(menu, CTX_TERMINAL, "Open in Terminal", false);
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        append_item(menu, CTX_RENAME, "Rename\tF2", false);
-        append_item(menu, CTX_DELETE, &del_label, false);
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        append_item(menu, CTX_COPY_PATH, "Copy Full Path\tCtrl+C", false);
-        append_item(menu, CTX_COPY_NAME, "Copy Filename", false);
-        append_item(menu, CTX_COPY_PARENT, "Copy Parent Folder", false);
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        append_item(menu, CTX_EXPORT, "Export Results...\tCtrl+S", false);
-
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let _ = SetForegroundWindow(hwnd);
-        let _ = TrackPopupMenu(menu, TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd, None);
-        let _ = DestroyMenu(menu);
-    }
-}
-
-fn show_bookmarks_menu(st: &AppState) {
-    unsafe {
-        let Ok(menu) = CreatePopupMenu() else {
-            return;
-        };
-        if !st.query.trim().is_empty() {
-            let lbl = if st.cfg.is_bookmarked(&st.query) {
-                "Remove Bookmark\tCtrl+D"
-            } else {
-                "Bookmark Current Query\tCtrl+D"
-            };
-            append_item(menu, BM_TOGGLE_CURRENT, lbl, false);
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        }
-        if !st.cfg.bookmarks.is_empty() {
-            for (i, b) in st.cfg.bookmarks.iter().enumerate() {
-                append_item(menu, BM_ITEM_BASE + i, b, false);
-            }
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        }
-        for (i, r) in st.cfg.recent_queries.iter().take(8).enumerate() {
-            append_item(menu, REC_ITEM_BASE + i, r, false);
-        }
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let _ = SetForegroundWindow(st.hwnd);
-        let _ = TrackPopupMenu(menu, TPM_LEFTALIGN, pt.x, pt.y, 0, st.hwnd, None);
-        let _ = DestroyMenu(menu);
-    }
-}
-
-fn show_settings_menu(st: &AppState) {
-    unsafe {
-        let Ok(menu) = CreatePopupMenu() else {
-            return;
-        };
-        append_item(
-            menu,
-            SET_THEME_SYS,
-            "Theme: System",
-            st.cfg.theme == ThemePref::System,
-        );
-        append_item(
-            menu,
-            SET_THEME_DARK,
-            "Theme: Dark",
-            st.cfg.theme == ThemePref::Dark,
-        );
-        append_item(
-            menu,
-            SET_THEME_LIGHT,
-            "Theme: Light",
-            st.cfg.theme == ThemePref::Light,
-        );
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        for (i, hk) in HotkeyPreset::ALL.iter().enumerate() {
-            append_item(
-                menu,
-                SET_HK_BASE + i,
-                &format!("Shortcut: {}", hk.label()),
-                st.cfg.hotkey == *hk,
-            );
-        }
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        append_item(menu, SET_REINDEX, "Rebuild Index\tCtrl+R", false);
-        append_item(menu, SET_EXPORT, "Export Results...\tCtrl+S", false);
-        let svc_running = flint_ntfs::ping_service();
-        append_item(
-            menu,
-            SET_SVC_TOGGLE,
-            if svc_running {
-                "Stop & Remove NTFS Service"
-            } else {
-                "Install NTFS Service (Admin)"
-            },
-            svc_running,
-        );
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        if let Some(ref rel) = st.available_release {
-            append_item(
-                menu,
-                SET_INSTALL_UPDATE,
-                &format!("Install Update {}", rel.tag_name),
-                false,
-            );
-        } else {
-            append_item(menu, SET_CHECK_UPDATE, "Check for Updates", false);
-        }
-        append_item(menu, SET_ABOUT, &format!("About FLINT v{VERSION}"), false);
-
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let _ = SetForegroundWindow(st.hwnd);
-        let _ = TrackPopupMenu(menu, TPM_LEFTALIGN, pt.x, pt.y, 0, st.hwnd, None);
-        let _ = DestroyMenu(menu);
-    }
-}
-
-fn show_tray_menu(hwnd: HWND, pending_tag: Option<&str>) {
-    unsafe {
-        let Ok(menu) = CreatePopupMenu() else {
-            return;
-        };
-        append_item(menu, MENU_OPEN, "Open FLINT", false);
-        append_item(menu, MENU_TOGGLE_MODE, "Switch Compact / Table", false);
-        append_item(menu, MENU_REINDEX, "Rebuild Index", false);
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        if let Some(tag) = pending_tag {
-            append_item(
-                menu,
-                MENU_INSTALL_UPDATE,
-                &format!("Install Update {tag}"),
-                false,
-            );
-        } else {
-            append_item(menu, MENU_CHECK_UPDATE, "Check for Updates", false);
-        }
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        append_item(menu, MENU_EXIT, "Exit", false);
-
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let _ = SetForegroundWindow(hwnd);
-        let _ = TrackPopupMenu(
-            menu,
-            TPM_LEFTALIGN | TPM_BOTTOMALIGN,
-            pt.x,
-            pt.y,
-            0,
-            hwnd,
-            None,
-        );
-        let _ = DestroyMenu(menu);
-    }
-}
-
-unsafe fn append_item(menu: HMENU, id: usize, label: &str, checked: bool) {
-    let w = wide_null(label);
-    let flags = MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
-    unsafe {
-        let _ = AppendMenuW(menu, flags, id, PCWSTR(w.as_ptr()));
-    }
-}
-
 fn read_edit_text(hwnd: HWND) -> String {
     let len = unsafe { GetWindowTextLengthW(hwnd) };
     if len <= 0 {
@@ -3712,28 +2884,70 @@ fn read_edit_text(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
+/// Deletes the word immediately before the caret on Ctrl+Backspace (instead of Win32 inserting 0x7F).
+fn delete_prev_word(hwnd: HWND) {
+    let mut start: u32 = 0;
+    let mut end: u32 = 0;
+    unsafe {
+        SendMessageW(
+            hwnd,
+            0x00B0, // EM_GETSEL
+            WPARAM((&mut start as *mut u32) as usize),
+            LPARAM((&mut end as *mut u32) as isize),
+        );
+    }
+    let text = read_edit_text(hwnd);
+    let (new_text, new_caret) = remove_prev_word_utf16(&text, start as usize, end as usize);
+    let w = wide_null(&new_text);
+    unsafe {
+        let _ = SetWindowTextW(hwnd, PCWSTR(w.as_ptr()));
+        SendMessageW(
+            hwnd,
+            0x00B1, /* EM_SETSEL */
+            WPARAM(new_caret),
+            LPARAM(new_caret as isize),
+        );
+    }
+}
+
+fn remove_prev_word_utf16(text: &str, sel_start: usize, sel_end: usize) -> (String, usize) {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let s = sel_start.min(units.len());
+    let e = sel_end.min(units.len());
+    if s != e {
+        let mut out = units[..s].to_vec();
+        out.extend_from_slice(&units[e..]);
+        return (String::from_utf16_lossy(&out), s);
+    }
+    let mut cut = s;
+    let is_sep = |u: u16| {
+        matches!(
+            u,
+            0x20 | 0x09 | 0x5C /* \\ */ | 0x2F /* / */ | 0x3A /* : */ | 0x2E /* . */
+        )
+    };
+    while cut > 0 && is_sep(units[cut - 1]) {
+        cut -= 1;
+    }
+    while cut > 0 && !is_sep(units[cut - 1]) {
+        cut -= 1;
+    }
+    let mut out = units[..cut].to_vec();
+    out.extend_from_slice(&units[s..]);
+    (String::from_utf16_lossy(&out), cut)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn highlight_terms_skip_modifiers_and_utf16_ranges_match() {
-        let t = extract_highlight_terms("ext:rs !node_modules \"Cargo.toml\" ~flint | main");
-        assert_eq!(t, vec!["cargo.toml", "flint", "main"]);
-
-        let ranges =
-            find_utf16_match_ranges("İstanbul_flint.rs", &["istanbul".into(), "flint".into()]);
-        assert_eq!(ranges.len(), 2);
-        assert_eq!(ranges[0], (0, 8));
-        assert_eq!(ranges[1], (9, 5));
-
-        // Partial fuzzy mismatch must not highlight stray prefix characters.
-        assert!(find_utf16_match_ranges("Cargo.toml", &["czq".into()]).is_empty());
-
-        // Wildcard patterns split into clean highlight tokens.
-        assert_eq!(
-            extract_highlight_terms("cargo*.toml"),
-            vec!["cargo", ".toml"]
-        );
+    fn ctrl_backspace_deletes_previous_word_cleanly() {
+        let (s1, c1) = remove_prev_word_utf16("ext:rs path:FileSearch", 22, 22);
+        assert_eq!(s1, "ext:rs path:");
+        assert_eq!(c1, 12);
+        let (s2, c2) = remove_prev_word_utf16("hello   ", 8, 8);
+        assert_eq!(s2, "");
+        assert_eq!(c2, 0);
     }
 }

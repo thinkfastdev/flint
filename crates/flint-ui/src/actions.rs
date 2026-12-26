@@ -25,7 +25,8 @@ use windows::Win32::UI::Controls::Dialogs::{
 };
 use windows::Win32::UI::Shell::{
     FO_DELETE, FOF_ALLOWUNDO, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
-    SHFILEOPSTRUCTW, SHFileOperationW, Shell_NotifyIconW, ShellExecuteW,
+    SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, SHFILEOPSTRUCTW, SHFileOperationW, Shell_NotifyIconW,
+    ShellExecuteExW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateIconIndirect, HICON, ICONINFO, IDI_APPLICATION, LoadIconW, SW_SHOWNORMAL,
@@ -171,6 +172,24 @@ pub fn reveal_in_explorer(hwnd: HWND, path: &str) {
             PCWSTR::null(),
             SW_SHOWNORMAL,
         );
+    }
+}
+
+/// Opens the native Windows File Properties dialog (`Alt+Enter`).
+pub fn show_properties(hwnd: HWND, path: &str) {
+    let verb = wide_null("properties");
+    let file = wide_null(path);
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_INVOKEIDLIST,
+        hwnd,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(file.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        let _ = ShellExecuteExW(&mut sei);
     }
 }
 

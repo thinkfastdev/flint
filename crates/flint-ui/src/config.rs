@@ -109,7 +109,7 @@ impl Default for AppConfig {
             hotkey: HotkeyPreset::AltSpace,
             show_preview: false,
             start_in_table: false,
-            name_col_ratio: 0.30,
+            name_col_ratio: 0.34,
             path_col_ratio: 0.44,
             recent_queries: Vec::new(),
             bookmarks: Vec::new(),

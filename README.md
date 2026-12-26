@@ -32,13 +32,13 @@ Tested on Windows 11 with a Ryzen 5 5600 (6 cores / 12 threads), 16 GB RAM, and 
 | Index open (`mmap`) | 0.44 ms |
 | Exact filename query (`Cargo.toml`, 2,366 matches) | 5.16 ms (90.0% blocks skipped, 3.0 MB private RAM) |
 | Size filter (`size:>500mb`, 1,048 matches) | 6.61 ms (3.2 MB private RAM) |
-| Path filter (`path:FileSearch\crates`, 48 matches) | 28.61 ms (98.6% blocks skipped, 3.6 MB private RAM) |
-| Date + extension + path (`dm:today ext:rs path:FileSearch`) | 29.65 ms (99.2% blocks skipped, 3.6 MB private RAM) |
-| Inline content search (`ext:rs path:FileSearch\crates content:apply_usa_fixup`) | 1.34 ms across 27 candidate files |
+| Path filter (`path:FileSearch\crates`, 48 matches) | 9.17 ms (98.5% blocks skipped, 3.7 MB private RAM) |
+| Date + extension (`dm:today ext:rs`, 35 matches) | 4.83 ms (61.5% blocks skipped, 3.1 MB private RAM) |
+| Content search (`ext:rs content:apply_usa_fixup`) | 3 line matches found across 5,000 candidates (real project files ranked first) |
 | Fuzzy fallback query (`evrythg`, 284 matches) | 26.17 ms (3.7 MB private RAM) |
-| Desktop UI (Direct2D software, 3.00M index) | 14.0 MB private compact, 19.7 MB table+preview, 3.27 MB WS in tray |
+| Desktop UI (Direct2D software, 3.00M index) | 10.9–14.6 MB private compact, 19.7–24.7 MB table+preview, 3.27 MB WS in tray |
 | Background service (after full scan) | 3.73 MB private RAM (0.32 MB working set) |
-| Release binary sizes (x64) | `flint.exe` 1.69 MB, `fl.exe` 1.61 MB, `flint-svc.exe` 0.30 MB |
+| Release binary sizes (x64) | `flint.exe` 1.72 MB, `fl.exe` 1.63 MB, `flint-svc.exe` 0.30 MB |
 
 All numbers above come from release builds running on the live drives listed above.
 
@@ -61,6 +61,8 @@ All numbers above come from release builds running on the live drives listed abo
 | `Up` / `Down` / `PgUp` / `PgDn` | Move selection (`Shift` extends selection) |
 | `Enter` | Open selected item |
 | `Ctrl+Enter` | Reveal in File Explorer |
+| `Alt+Enter` | Open Windows Properties dialog |
+| `Ctrl+A` / `Ctrl+Backspace` | Select all / delete previous word in search box |
 | `F2` | Rename selected item |
 | `Delete` | Move selected items to Recycle Bin (when query is empty) |
 | `Ctrl+C` | Copy selected path(s) (when no search text is selected) |
@@ -108,7 +110,7 @@ Add to any MCP client config to give tools direct access to the local index:
 ```
 
 Tools exposed:
-- `search_files(query, limit)` — filename and metadata search.
+- `search_files(query, limit, sort, order)` — filename and metadata search (`sort`: `score`, `name`, `path`, `size`, `dm`).
 - `search_content(file_query, text, limit)` — line-level text search inside matched files.
 
 ## Architecture
