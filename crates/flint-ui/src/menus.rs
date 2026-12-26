@@ -11,7 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-use crate::actions::{open_in_terminal, show_properties, wide_null};
+use crate::actions::{open_in_terminal, set_start_with_windows, show_properties, wide_null};
 use crate::config::{HotkeyPreset, ThemePref};
 use crate::theme::format_count;
 use crate::{AppState, VERSION};
@@ -47,6 +47,7 @@ pub const SET_SVC_TOGGLE: usize = 4022;
 pub const SET_CHECK_UPDATE: usize = 4023;
 pub const SET_INSTALL_UPDATE: usize = 4024;
 pub const SET_ABOUT: usize = 4025;
+pub const SET_AUTOSTART: usize = 4026;
 
 // Bookmarks / recent menu IDs
 pub const BM_TOGGLE_CURRENT: usize = 5001;
@@ -98,6 +99,21 @@ pub fn handle_menu_command(st: &mut AppState, id: usize) {
         SET_THEME_LIGHT => st.apply_theme_pref(ThemePref::Light),
         id if (SET_HK_BASE..SET_HK_BASE + HotkeyPreset::ALL.len()).contains(&id) => {
             st.apply_hotkey(HotkeyPreset::ALL[id - SET_HK_BASE]);
+        }
+        SET_AUTOSTART => {
+            let next = !st.cfg.start_with_windows;
+            if set_start_with_windows(next) {
+                st.cfg.start_with_windows = next;
+                st.cfg.save();
+                st.status_notice = Some(if next {
+                    "Starts with Windows (tray)".to_owned()
+                } else {
+                    "Startup launch disabled".to_owned()
+                });
+            } else {
+                st.status_notice = Some("Could not update startup setting".to_owned());
+            }
+            st.invalidate();
         }
         SET_SVC_TOGGLE => {
             if flint_ntfs::ping_service() {
@@ -244,6 +260,12 @@ pub fn show_settings_menu(st: &AppState) {
             );
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        append_item(
+            menu,
+            SET_AUTOSTART,
+            "Start with Windows",
+            st.cfg.start_with_windows,
+        );
         append_item(menu, SET_REINDEX, "Rebuild Index\tCtrl+R", false);
         append_item(menu, SET_EXPORT, "Export Results...\tCtrl+S", false);
         let svc_running = flint_ntfs::ping_service();

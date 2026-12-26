@@ -77,7 +77,7 @@ use windows::core::{Interface, PCWSTR, w};
 use actions::{
     add_tray_icon, apply_windows11_mica, copy_to_clipboard, create_flint_icon,
     delete_to_recycle_bin, open_path, pick_export_path, remove_tray_icon, reveal_in_explorer,
-    show_properties, wide_null,
+    set_start_with_windows, show_properties, wide_null,
 };
 use config::{AppConfig, HotkeyPreset, ThemePref};
 use draw::{
@@ -2262,6 +2262,8 @@ fn main() {
         add_tray_icon(hwnd, WM_TRAY, tray_icon);
 
         let st = &mut *state_ptr;
+        // Keep HKCU Run entry synced with config (enabled by default; self-heals moved exe path).
+        let _ = set_start_with_windows(st.cfg.start_with_windows);
         if let Some(pos) = std::env::args().position(|a| a == "--query")
             && let Some(q) = std::env::args().nth(pos + 1)
         {
@@ -2276,7 +2278,11 @@ fn main() {
         } else {
             st.start_background_reindex();
         }
-        st.show_and_focus();
+        if std::env::args().any(|a| a == "--tray") {
+            st.hide_and_trim_ram();
+        } else {
+            st.show_and_focus();
+        }
     }
 
     let mut msg = MSG::default();

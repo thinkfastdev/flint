@@ -44,11 +44,11 @@ Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{group}\FLINT"; Filename: "{app}\flint.exe"
 Name: "{group}\Uninstall FLINT"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\FLINT"; Filename: "{app}\flint.exe"; Tasks: desktopicon
-Name: "{userstartup}\FLINT"; Filename: "{app}\flint.exe"; Tasks: autostart
 
 [Registry]
 Root: HKA; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: IsAdminInstallMode and NeedsAddPath(ExpandConstant('{app}')); Tasks: addpath
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: (not IsAdminInstallMode) and NeedsAddPath(ExpandConstant('{app}')); Tasks: addpath
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "FLINT"; ValueData: """{app}\flint.exe"" --tray"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
 Filename: "{app}\fl.exe"; Parameters: "service install"; Flags: runhidden waituntilterminated; Tasks: service; Check: IsAdminInstallMode

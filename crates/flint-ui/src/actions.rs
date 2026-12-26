@@ -347,3 +347,52 @@ pub fn remove_tray_icon(hwnd: HWND) {
         let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
     }
 }
+
+/// Registers or removes `"FLINT"` under `HKCU\...\Run` so FLINT starts silently in the tray at logon.
+pub fn set_start_with_windows(enabled: bool) -> bool {
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW,
+        RegOpenKeyExW, RegSetValueExW,
+    };
+    use windows::core::w;
+
+    let mut hkey = HKEY::default();
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            0,
+            KEY_SET_VALUE,
+            &mut hkey,
+        )
+    };
+    if status.is_err() {
+        return false;
+    }
+
+    let ok = if enabled {
+        match std::env::current_exe() {
+            Ok(exe) => {
+                let cmd = format!("\"{}\" --tray", exe.display());
+                let wide = wide_null(&cmd);
+                let bytes = unsafe {
+                    std::slice::from_raw_parts(
+                        wide.as_ptr().cast::<u8>(),
+                        wide.len() * size_of::<u16>(),
+                    )
+                };
+                unsafe { RegSetValueExW(hkey, w!("FLINT"), 0, REG_SZ, Some(bytes)).is_ok() }
+            }
+            Err(_) => false,
+        }
+    } else {
+        // Treat missing value as success so disabling never reports an error.
+        let _ = unsafe { RegDeleteValueW(hkey, w!("FLINT")) };
+        true
+    };
+
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    ok
+}

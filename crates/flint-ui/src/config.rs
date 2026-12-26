@@ -94,6 +94,7 @@ pub struct AppConfig {
     pub hotkey: HotkeyPreset,
     pub show_preview: bool,
     pub start_in_table: bool,
+    pub start_with_windows: bool,
     pub name_col_ratio: f32,
     pub path_col_ratio: f32,
     pub recent_queries: Vec<String>,
@@ -109,6 +110,7 @@ impl Default for AppConfig {
             hotkey: HotkeyPreset::AltSpace,
             show_preview: false,
             start_in_table: false,
+            start_with_windows: true,
             name_col_ratio: 0.34,
             path_col_ratio: 0.44,
             recent_queries: Vec::new(),
@@ -215,6 +217,9 @@ impl AppConfig {
                 "hotkey" => cfg.hotkey = HotkeyPreset::parse(v),
                 "show_preview" => cfg.show_preview = v == "1" || v.eq_ignore_ascii_case("true"),
                 "start_in_table" => cfg.start_in_table = v == "1" || v.eq_ignore_ascii_case("true"),
+                "start_with_windows" => {
+                    cfg.start_with_windows = v == "1" || v.eq_ignore_ascii_case("true")
+                }
                 "name_col_ratio" => {
                     if let Ok(r) = v.parse::<f32>() {
                         cfg.name_col_ratio = r.clamp(0.15, 0.60);
@@ -253,6 +258,10 @@ impl AppConfig {
         out.push_str(&format!(
             "start_in_table={}\n",
             u8::from(self.start_in_table)
+        ));
+        out.push_str(&format!(
+            "start_with_windows={}\n",
+            u8::from(self.start_with_windows)
         ));
         out.push_str(&format!("name_col_ratio={:.3}\n", self.name_col_ratio));
         out.push_str(&format!("path_col_ratio={:.3}\n", self.path_col_ratio));
@@ -298,6 +307,7 @@ mod tests {
         assert_eq!(parsed.theme, ThemePref::Light);
         assert_eq!(parsed.hotkey, HotkeyPreset::CtrlShiftSpace);
         assert!(parsed.show_preview);
+        assert!(parsed.start_with_windows);
         assert_eq!(parsed.recent_queries, vec!["ext:rs", "cargo.toml"]);
         assert_eq!(parsed.bookmarks, vec!["ext:rs main"]);
         assert_eq!(

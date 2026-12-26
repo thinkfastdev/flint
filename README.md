@@ -92,7 +92,8 @@ Unicode case folding (including Turkish `İ → i`) works across filename, exten
 - Live NTFS USN Journal updates that preserve scroll position and selection.
 - Multi-select (`Ctrl+Click`, `Shift+Click`, `Shift+Arrow`), Recycle Bin delete with confirmation, inline rename (`F2`), Open in Terminal, Windows Properties (`Alt+Enter`), CSV/TXT export (`Ctrl+S`), bookmarks (`Ctrl+D`), recent queries, local frecency ranking, and configurable global shortcut.
 - Releases Direct2D framebuffers when hidden to the system tray and recreates them when reopened.
-- Settings menu (`Ctrl+,`) for theme, global shortcut, reindexing, service control, and GitHub release updates.
+- Starts with Windows in the system tray by default (`HKCU\...\Run\FLINT` with `--tray`); toggle anytime under **Settings → Start with Windows**.
+- Settings menu (`Ctrl+,`) for startup launch, theme, global shortcut, reindexing, service control, and GitHub release updates.
 
 ### Keyboard Shortcuts
 
@@ -115,7 +116,7 @@ Unicode case folding (including Turkish `İ → i`) works across filename, exten
 | `Ctrl+,` | Open settings menu |
 | `Esc` | Clear query, cancel rename, or hide to system tray |
 
-Startup flags: `--query <text>`, `--table`, `--preview`, `--theme system|dark|light`, `--index <path>`.
+Startup flags: `--tray`, `--query <text>`, `--table`, `--preview`, `--theme system|dark|light`, `--index <path>`.
 
 ## CLI (`fl.exe`)
 
