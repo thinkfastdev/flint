@@ -1,8 +1,21 @@
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::{Regex, RegexBuilder};
 
 use crate::format::{BlockFilter, fold_unicode_lower};
+
+static LOCAL_TZ_OFFSET_SECS: AtomicI64 = AtomicI64::new(0);
+
+/// Sets the local UTC offset in seconds (e.g. `+10800` for UTC+3) so `dm:today`, `dm:yesterday`,
+/// and `dm:YYYY-MM-DD` match the user's local calendar day.
+pub fn set_local_tz_offset_secs(offset_secs: i64) {
+    LOCAL_TZ_OFFSET_SECS.store(offset_secs, Ordering::Relaxed);
+}
+
+pub fn local_tz_offset_secs() -> i64 {
+    LOCAL_TZ_OFFSET_SECS.load(Ordering::Relaxed)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortField {
@@ -78,6 +91,19 @@ pub enum TermKind {
 
 /// Parses an Everything-compatible + fuzzy query string into a compiled `Query`.
 pub fn parse_query(input: &str) -> Result<Query, String> {
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    parse_query_with_tz(input, now_secs, local_tz_offset_secs())
+}
+
+/// Parses a query with an explicit UTC timestamp and local timezone offset (seconds east of UTC).
+pub fn parse_query_with_tz(
+    input: &str,
+    now_secs: i64,
+    tz_offset_secs: i64,
+) -> Result<Query, String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Ok(Query {
@@ -87,11 +113,6 @@ pub fn parse_query(input: &str) -> Result<Query, String> {
             is_empty: true,
         });
     }
-
-    let now_secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
 
     let tokens = tokenize(trimmed);
     let mut groups = Vec::new();
@@ -105,7 +126,7 @@ pub fn parse_query(input: &str) -> Result<Query, String> {
             }
             continue;
         }
-        let term = parse_term(&tok, now_secs)?;
+        let term = parse_term(&tok, now_secs, tz_offset_secs)?;
         if matches!(term.kind, TermKind::Fuzzy { .. }) {
             has_explicit_fuzzy = true;
         }
@@ -238,7 +259,7 @@ fn is_regex_token(tok: &str) -> bool {
             || (t.len() >= 6 && t[..6].eq_ignore_ascii_case("regex:")))
 }
 
-fn parse_term(raw: &str, now_secs: i64) -> Result<Term, String> {
+fn parse_term(raw: &str, now_secs: i64, tz_offset_secs: i64) -> Result<Term, String> {
     let (negated, body) = if let Some(rest) = raw.strip_prefix('!') {
         if rest.is_empty() {
             return Ok(Term {
@@ -332,7 +353,7 @@ fn parse_term(raw: &str, now_secs: i64) -> Result<Term, String> {
                 });
             }
             "dm" | "datemodified" if !val.is_empty() => {
-                let (min_secs, max_secs) = parse_date_filter(val, now_secs)?;
+                let (min_secs, max_secs) = parse_date_filter(val, now_secs, tz_offset_secs)?;
                 return Ok(Term {
                     negated,
                     kind: TermKind::DateModifiedRange { min_secs, max_secs },
@@ -445,6 +466,9 @@ fn parse_byte_size(s: &str) -> Result<u64, String> {
     let num: f64 = num_str
         .parse()
         .map_err(|_| format!("invalid size number '{s}'"))?;
+    if !num.is_finite() || num < 0.0 {
+        return Err(format!("invalid size number '{s}'"));
+    }
     let mult: f64 = match unit.trim() {
         "" | "b" => 1.0,
         "k" | "kb" | "kib" => 1024.0,
@@ -456,10 +480,16 @@ fn parse_byte_size(s: &str) -> Result<u64, String> {
     Ok((num * mult).max(0.0) as u64)
 }
 
-fn parse_date_filter(val: &str, now_secs: i64) -> Result<(Option<i64>, Option<i64>), String> {
+fn parse_date_filter(
+    val: &str,
+    now_secs: i64,
+    tz_offset_secs: i64,
+) -> Result<(Option<i64>, Option<i64>), String> {
     let s = val.trim().to_ascii_lowercase();
     const DAY: i64 = 86_400;
-    let start_of_today = now_secs - now_secs.rem_euclid(DAY);
+    // Compute local midnight and convert back to UTC epoch seconds for direct comparison.
+    let local_now = now_secs.saturating_add(tz_offset_secs);
+    let start_of_today = local_now - local_now.rem_euclid(DAY) - tz_offset_secs;
 
     match s.as_str() {
         "today" => return Ok((Some(start_of_today), None)),
@@ -470,32 +500,58 @@ fn parse_date_filter(val: &str, now_secs: i64) -> Result<(Option<i64>, Option<i6
         _ => {}
     }
 
+    if let Some((a, b)) = s.split_once("..") {
+        let min = if a.is_empty() {
+            None
+        } else {
+            Some(parse_iso_date(a)? - tz_offset_secs)
+        };
+        let max = if b.is_empty() {
+            None
+        } else {
+            Some(parse_iso_date(b)? - tz_offset_secs + DAY - 1)
+        };
+        return Ok((min, max));
+    }
+
     if let Some(rest) = s.strip_prefix("last") {
-        if let Some(days) = rest.strip_suffix('d').and_then(|n| n.parse::<i64>().ok()) {
+        if let Some(days) = rest
+            .strip_suffix('d')
+            .and_then(|n| n.parse::<i64>().ok())
+            .filter(|&d| d >= 0)
+        {
             return Ok((Some(now_secs - days * DAY), None));
         }
-        if let Some(hours) = rest.strip_suffix('h').and_then(|n| n.parse::<i64>().ok()) {
+        if let Some(hours) = rest
+            .strip_suffix('h')
+            .and_then(|n| n.parse::<i64>().ok())
+            .filter(|&h| h >= 0)
+        {
             return Ok((Some(now_secs - hours * 3600), None));
         }
-        if let Some(mins) = rest.strip_suffix('m').and_then(|n| n.parse::<i64>().ok()) {
+        if let Some(mins) = rest
+            .strip_suffix('m')
+            .and_then(|n| n.parse::<i64>().ok())
+            .filter(|&m| m >= 0)
+        {
             return Ok((Some(now_secs - mins * 60), None));
         }
     }
 
     if let Some(rest) = s.strip_prefix(">=") {
-        return Ok((Some(parse_iso_date(rest)?), None));
+        return Ok((Some(parse_iso_date(rest)? - tz_offset_secs), None));
     }
     if let Some(rest) = s.strip_prefix('>') {
-        return Ok((Some(parse_iso_date(rest)? + DAY), None));
+        return Ok((Some(parse_iso_date(rest)? - tz_offset_secs + DAY), None));
     }
     if let Some(rest) = s.strip_prefix("<=") {
-        return Ok((None, Some(parse_iso_date(rest)? + DAY - 1)));
+        return Ok((None, Some(parse_iso_date(rest)? - tz_offset_secs + DAY - 1)));
     }
     if let Some(rest) = s.strip_prefix('<') {
-        return Ok((None, Some(parse_iso_date(rest)? - 1)));
+        return Ok((None, Some(parse_iso_date(rest)? - tz_offset_secs - 1)));
     }
 
-    let day_start = parse_iso_date(&s)?;
+    let day_start = parse_iso_date(&s)? - tz_offset_secs;
     Ok((Some(day_start), Some(day_start + DAY - 1)))
 }
 
@@ -514,7 +570,7 @@ fn parse_iso_date(s: &str) -> Result<i64, String> {
     let d: i64 = parts[2]
         .parse()
         .map_err(|_| format!("invalid day in '{s}'"))?;
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+    if !(1..=12).contains(&m) || d < 1 || d > days_in_month(y, m) {
         return Err(format!("date out of range '{s}'"));
     }
     let y_adj = if m <= 2 { y - 1 } else { y };
@@ -524,4 +580,19 @@ fn parse_iso_date(s: &str) -> Result<i64, String> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     Ok(days * 86_400)
+}
+
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (y.rem_euclid(4) == 0 && y.rem_euclid(100) != 0) || y.rem_euclid(400) == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
 }

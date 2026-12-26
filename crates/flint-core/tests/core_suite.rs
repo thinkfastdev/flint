@@ -148,6 +148,24 @@ fn query_operators_or_not_quotes_case_regex_size_date() {
     // Invalid syntax produces explicit errors, never panics
     assert!(parse_query("regex:[unclosed").is_err());
     assert!(parse_query("size:notanumber").is_err());
+    assert!(parse_query("size:NaN").is_err());
+    assert!(parse_query("size:inf").is_err());
+    assert!(parse_query("size:-10").is_err());
+    assert!(parse_query("dm:2026-02-31").is_err());
+    assert!(parse_query("dm:2026-04-31").is_err());
+    assert!(parse_query("dm:2026-01-01..2026-06-30").is_ok());
+
+    // Local timezone offset test: UTC+3 (Istanbul) at 2026-12-25 22:30 UTC == 2026-12-26 01:30 TRT.
+    // Start of local "today" must be 2026-12-25 21:00 UTC (= 1_766_696_400).
+    let now_utc = 1_766_701_800i64; // 2026-12-25 22:30:00 UTC
+    let q_trt = flint_core::query::parse_query_with_tz("dm:today", now_utc, 10_800).unwrap();
+    if let flint_core::query::TermKind::DateModifiedRange { min_secs, .. } =
+        &q_trt.groups[0].terms[0].kind
+    {
+        assert_eq!(*min_secs, Some(1_766_696_400));
+    } else {
+        panic!("expected DateModifiedRange");
+    }
     assert!(parse_query("dm:2026-99-99").is_err());
 
     drop(idx);

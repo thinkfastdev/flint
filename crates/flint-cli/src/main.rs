@@ -19,6 +19,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() {
     cleanup_old_binary();
+    flint_core::query::set_local_tz_offset_secs(flint_ntfs::local_utc_offset_secs());
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
         print_help();

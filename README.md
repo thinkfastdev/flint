@@ -33,7 +33,7 @@ Tested on Windows 11 with a Ryzen 5 5600 (6 cores / 12 threads), 16 GB RAM, and 
 | Exact filename query (`Cargo.toml`, 2,366 matches) | 5.16 ms (90.0% blocks skipped, 3.0 MB private RAM) |
 | Size filter (`size:>500mb`, 1,048 matches) | 6.61 ms (3.2 MB private RAM) |
 | Path filter (`path:FileSearch\crates`, 48 matches) | 9.17 ms (98.5% blocks skipped, 3.7 MB private RAM) |
-| Date + extension (`dm:today ext:rs`, 35 matches) | 4.83 ms (61.5% blocks skipped, 3.1 MB private RAM) |
+| Date + extension (`dm:today ext:rs`, 150 matches, local timezone) | 5.17 ms (61.5% blocks skipped, 3.2 MB private RAM) |
 | Content search (`ext:rs content:apply_usa_fixup`) | 3 line matches found across 5,000 candidates (real project files ranked first) |
 | Fuzzy fallback query (`evrythg`, 284 matches) | 26.17 ms (3.7 MB private RAM) |
 | Desktop UI (Direct2D software, 3.00M index) | 10.9–14.6 MB private compact, 19.7–24.7 MB table+preview, 3.27 MB WS in tray |
@@ -65,10 +65,10 @@ All numbers above come from release builds running on the live drives listed abo
 | `Ctrl+A` / `Ctrl+Backspace` | Select all / delete previous word in search box |
 | `F2` | Rename selected item |
 | `Delete` | Move selected items to Recycle Bin (when query is empty) |
-| `Ctrl+C` | Copy selected path(s) (when no search text is selected) |
+| `Ctrl+C` / `Ctrl+Shift+C` | Copy selected path(s) / copy parent folder |
 | `Ctrl+D` | Bookmark or unbookmark current query |
 | `Ctrl+S` | Export results to CSV or TXT |
-| `Ctrl+R` | Rebuild index in background |
+| `Ctrl+R` / `F5` | Rebuild index in background |
 | `Ctrl+,` | Open settings menu |
 | `Esc` | Clear query, cancel rename, or hide to system tray |
 

@@ -2144,6 +2144,7 @@ fn pt_in_d2d(x: f32, y: f32, r: D2D_RECT_F) -> bool {
 
 fn main() {
     cleanup_old_binary();
+    flint_core::query::set_local_tz_offset_secs(flint_ntfs::local_utc_offset_secs());
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -2424,6 +2425,14 @@ unsafe extern "system" fn edit_subclass_proc(
             }
             b if ctrl && b == b'R' as u16 => {
                 st.start_background_reindex();
+                return LRESULT(0);
+            }
+            0x74 /* VK_F5 */ => {
+                st.start_background_reindex();
+                return LRESULT(0);
+            }
+            b if ctrl && shift && b == b'C' as u16 => {
+                st.copy_selected_paths(false, true);
                 return LRESULT(0);
             }
             b if ctrl && b == b'S' as u16 => {

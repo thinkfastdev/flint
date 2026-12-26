@@ -280,6 +280,34 @@ pub struct ScanReport {
     pub build_ms: u64,
 }
 
+/// Returns the current Windows local UTC offset in seconds (e.g. `+10800` for UTC+3).
+pub fn local_utc_offset_secs() -> i64 {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
+
+    const EPOCH_DIFF_100NS: u64 = 116_444_736_000_000_000;
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let u = now_secs
+        .saturating_mul(10_000_000)
+        .saturating_add(EPOCH_DIFF_100NS);
+    let utc = FILETIME {
+        dwLowDateTime: (u & 0xFFFF_FFFF) as u32,
+        dwHighDateTime: (u >> 32) as u32,
+    };
+    let mut local = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    if unsafe { FileTimeToLocalFileTime(&utc, &mut local) } == 0 {
+        return 0;
+    }
+    let l = ((local.dwHighDateTime as u64) << 32) | local.dwLowDateTime as u64;
+    ((l as i64).saturating_sub(u as i64)) / 10_000_000
+}
+
 /// Converts a Windows FILETIME (100-ns intervals since 1601-01-01 UTC) to Unix seconds.
 #[inline]
 pub const fn filetime_to_unix_secs(ft: u64) -> i64 {
