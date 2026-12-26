@@ -1,4 +1,4 @@
-//! FLINT v0.2.0 — Native 64-bit Windows 11 file search UI.
+//! FLINT — Native 64-bit Windows 11 file search UI.
 //! Direct2D / DirectWrite + Windows 11 Mica backdrop + real shell icons + preview pane
 //! + interactive scrollbar + resizable columns + multi-select + bookmarks + settings.
 
@@ -67,13 +67,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GWLP_WNDPROC, GetClientRect, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
     GetWindowTextLengthW, GetWindowTextW, HICON, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW,
     IDC_SIZEWE, LoadCursorW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, SWP_NOZORDER,
-    SendMessageW, SetCursor, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
-    WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_HOTKEY,
-    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFONT, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE,
-    WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    PostQuitMessage, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
+    SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TrackPopupMenu, TranslateMessage,
+    WM_APP, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFONT, WM_SETICON,
+    WM_SETTINGCHANGE, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+    WS_VISIBLE,
 };
 use windows::core::{Interface, PCWSTR, w};
 
@@ -2075,8 +2076,13 @@ impl AppState {
                 if self.query.trim().is_empty() && self.preset == FilterPreset::All {
                     format!("{} items", format_count(idx.entry_count()))
                 } else {
+                    let noun = if self.stats.total_matches == 1 {
+                        "result"
+                    } else {
+                        "results"
+                    };
                     format!(
-                        "{} results ({:.2} ms){fuzzy_tag}",
+                        "{} {noun} ({:.2} ms){fuzzy_tag}",
                         format_count(self.stats.total_matches),
                         self.stats.elapsed_us as f64 / 1000.0
                     )
@@ -2351,10 +2357,16 @@ fn find_utf16_match_ranges(text: &str, terms: &[String]) -> Vec<(u32, u32)> {
         }
         if !found {
             let mut ti = 0usize;
+            let mut matched_idx = Vec::with_capacity(tc.len());
             for (ci, &ch) in folded.iter().enumerate() {
                 if ti < tc.len() && ch == tc[ti] {
-                    hi[ci] = true;
+                    matched_idx.push(ci);
                     ti += 1;
+                }
+            }
+            if ti == tc.len() {
+                for ci in matched_idx {
+                    hi[ci] = true;
                 }
             }
         }
@@ -2673,7 +2685,12 @@ fn extract_highlight_terms(query: &str) -> Vec<String> {
     query
         .split_whitespace()
         .filter(|t| !t.starts_with('!') && *t != "|" && !t.contains(':'))
-        .map(|t| fold_unicode_lower(t.trim_matches('"').trim_start_matches('~')))
+        .flat_map(|t| {
+            t.trim_matches('"')
+                .trim_start_matches('~')
+                .split(['*', '?'])
+        })
+        .map(fold_unicode_lower)
         .filter(|t| !t.is_empty())
         .collect()
 }
@@ -3047,6 +3064,21 @@ unsafe extern "system" fn wnd_proc(
             st.dpi = (wparam.0 & 0xFFFF) as u32;
             if let Some(ref rt) = st.rt {
                 unsafe { rt.SetDpi(st.dpi as f32, st.dpi as f32) };
+            }
+            let suggested = lparam.0 as *const RECT;
+            if !suggested.is_null() {
+                unsafe {
+                    let r = *suggested;
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
             }
             st.rebuild_edit_gdi();
             st.layout_edit();
@@ -3694,5 +3726,14 @@ mod tests {
         assert_eq!(ranges.len(), 2);
         assert_eq!(ranges[0], (0, 8));
         assert_eq!(ranges[1], (9, 5));
+
+        // Partial fuzzy mismatch must not highlight stray prefix characters.
+        assert!(find_utf16_match_ranges("Cargo.toml", &["czq".into()]).is_empty());
+
+        // Wildcard patterns split into clean highlight tokens.
+        assert_eq!(
+            extract_highlight_terms("cargo*.toml"),
+            vec!["cargo", ".toml"]
+        );
     }
 }

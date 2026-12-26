@@ -55,6 +55,7 @@ pub fn handle_jsonrpc_line(idx: &FlintIndex, line: &str) -> Option<String> {
             "{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"flint\",\"version\":\"{}\"}}}}",
             env!("CARGO_PKG_VERSION")
         ),
+        "ping" => "{}".to_owned(),
         "tools/list" => concat!(
             "{\"tools\":[",
             "{\"name\":\"search_files\",\"description\":\"Search indexed Windows files and folders in milliseconds using FLINT syntax (ext:, path:, size:, dm:, !neg, |, regex:, ~fuzzy).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\",\"default\":30}},\"required\":[\"query\"]}},",
@@ -215,7 +216,7 @@ fn extract_json_str(src: &str, key: &str) -> Option<String> {
     }
     let mut out = String::new();
     let mut escaped = false;
-    for ch in chars {
+    while let Some(ch) = chars.next() {
         if escaped {
             match ch {
                 '"' => out.push('"'),
@@ -224,6 +225,11 @@ fn extract_json_str(src: &str, key: &str) -> Option<String> {
                 'n' => out.push('\n'),
                 'r' => out.push('\r'),
                 't' => out.push('\t'),
+                'u' => {
+                    if let Some(c) = parse_unicode_escape(&mut chars) {
+                        out.push(c);
+                    }
+                }
                 other => out.push(other),
             }
             escaped = false;
@@ -236,6 +242,33 @@ fn extract_json_str(src: &str, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+fn parse_unicode_escape(chars: &mut std::str::Chars<'_>) -> Option<char> {
+    let read_hex4 = |it: &mut std::str::Chars<'_>| -> Option<u16> {
+        let mut val = 0u16;
+        for _ in 0..4 {
+            let d = it.next()?.to_digit(16)? as u16;
+            val = (val << 4) | d;
+        }
+        Some(val)
+    };
+    let u1 = read_hex4(chars)?;
+    if (0xD800..=0xDBFF).contains(&u1) {
+        // High surrogate; expect `\uXXXX` low surrogate.
+        let mut peek = chars.clone();
+        if peek.next() == Some('\\')
+            && peek.next() == Some('u')
+            && let Some(u2) = read_hex4(&mut peek)
+            && (0xDC00..=0xDFFF).contains(&u2)
+        {
+            *chars = peek;
+            let cp = 0x10000 + (((u1 - 0xD800) as u32) << 10) + ((u2 - 0xDC00) as u32);
+            return char::from_u32(cp);
+        }
+        return None;
+    }
+    char::from_u32(u1 as u32)
 }
 
 fn extract_json_usize(src: &str, key: &str) -> Option<usize> {
@@ -312,6 +345,20 @@ mod tests {
 
         let sc = handle_jsonrpc_line(&idx, r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search_content","arguments":{"file_query":"engine.rs","text":"needle_token"}}}"#).unwrap();
         assert!(sc.contains("needle_token") && sc.contains(":1:"));
+
+        let ping =
+            handle_jsonrpc_line(&idx, r#"{"jsonrpc":"2.0","id":5,"method":"ping"}"#).unwrap();
+        assert!(ping.contains("\"result\":{}"));
+
+        // Verify JSON \uXXXX decoding (as sent by Python json.dumps default ensure_ascii=True)
+        assert_eq!(
+            extract_json_str(r#"{"query":"\u0130stanbul \u015firket"}"#, "query").as_deref(),
+            Some("İstanbul şirket")
+        );
+        assert_eq!(
+            extract_json_str(r#"{"query":"hi \uD83D\uDE00"}"#, "query").as_deref(),
+            Some("hi 😀")
+        );
 
         drop(idx);
         let _ = std::fs::remove_dir_all(&dir);

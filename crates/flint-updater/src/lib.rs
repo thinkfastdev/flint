@@ -350,7 +350,7 @@ fn parse_string_after_colon(s: &str) -> Option<String> {
     }
     let mut out = String::new();
     let mut escaped = false;
-    for ch in chars {
+    while let Some(ch) = chars.next() {
         if escaped {
             match ch {
                 '"' => out.push('"'),
@@ -359,6 +359,11 @@ fn parse_string_after_colon(s: &str) -> Option<String> {
                 'n' => out.push('\n'),
                 'r' => out.push('\r'),
                 't' => out.push('\t'),
+                'u' => {
+                    if let Some(c) = parse_unicode_escape(&mut chars) {
+                        out.push(c);
+                    }
+                }
                 other => out.push(other),
             }
             escaped = false;
@@ -371,6 +376,32 @@ fn parse_string_after_colon(s: &str) -> Option<String> {
         }
     }
     None
+}
+
+fn parse_unicode_escape(chars: &mut std::str::Chars<'_>) -> Option<char> {
+    let read_hex4 = |it: &mut std::str::Chars<'_>| -> Option<u16> {
+        let mut val = 0u16;
+        for _ in 0..4 {
+            let d = it.next()?.to_digit(16)? as u16;
+            val = (val << 4) | d;
+        }
+        Some(val)
+    };
+    let u1 = read_hex4(chars)?;
+    if (0xD800..=0xDBFF).contains(&u1) {
+        let mut peek = chars.clone();
+        if peek.next() == Some('\\')
+            && peek.next() == Some('u')
+            && let Some(u2) = read_hex4(&mut peek)
+            && (0xDC00..=0xDFFF).contains(&u2)
+        {
+            *chars = peek;
+            let cp = 0x10000 + (((u1 - 0xD800) as u32) << 10) + ((u2 - 0xDC00) as u32);
+            return char::from_u32(cp);
+        }
+        return None;
+    }
+    char::from_u32(u1 as u32)
 }
 
 #[cfg(test)]

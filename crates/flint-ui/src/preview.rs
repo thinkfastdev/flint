@@ -6,16 +6,18 @@ use std::path::Path;
 
 use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap, ID2D1RenderTarget};
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
-    WICBitmapDitherTypeNone, WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnLoad,
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmapSource, IWICImagingFactory,
+    WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeMedianCut,
+    WICDecodeMetadataCacheOnLoad,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
-use windows::core::PCWSTR;
+use windows::core::{Interface, PCWSTR};
 
 use crate::theme::{format_bytes, format_local_date};
 
 const MAX_TEXT_PREVIEW_BYTES: usize = 24 * 1024;
 const MAX_IMAGE_FILE_BYTES: u64 = 25 * 1024 * 1024;
+const MAX_PREVIEW_DIM: u32 = 1280;
 
 pub enum PreviewContent {
     Empty,
@@ -106,11 +108,12 @@ pub fn load_preview(rt: &ID2D1RenderTarget, path: &str, is_dir: bool) -> Preview
     // 2. Try text preview (binary NUL-byte safe)
     if size > 0
         && size <= 8 * 1024 * 1024
-        && let Ok(mut f) = File::open(p)
+        && let Ok(f) = File::open(p)
     {
-        let mut buf = vec![0u8; MAX_TEXT_PREVIEW_BYTES.min(size as usize)];
-        if let Ok(n) = f.read(&mut buf) {
-            buf.truncate(n);
+        let cap = MAX_TEXT_PREVIEW_BYTES.min(size as usize);
+        let mut buf = Vec::with_capacity(cap);
+        if f.take(cap as u64).read_to_end(&mut buf).is_ok() {
+            let n = buf.len();
             let sample = &buf[..n.min(2048)];
             let looks_binary = sample.contains(&0);
             if !looks_binary {
@@ -173,10 +176,22 @@ fn load_wic_bitmap(rt: &ID2D1RenderTarget, path: &str) -> Option<(u32, u32, ID2D
         return None;
     }
 
+    // Cap decoded bitmap dimensions so a small compressed giant image cannot spike RAM.
+    let source: IWICBitmapSource = if w > MAX_PREVIEW_DIM || h > MAX_PREVIEW_DIM {
+        let scale = (MAX_PREVIEW_DIM as f64 / w.max(h) as f64).min(1.0);
+        let sw = ((w as f64 * scale).round() as u32).max(1);
+        let sh = ((h as f64 * scale).round() as u32).max(1);
+        let scaler = unsafe { factory.CreateBitmapScaler() }.ok()?;
+        unsafe { scaler.Initialize(&frame, sw, sh, WICBitmapInterpolationModeFant) }.ok()?;
+        scaler.cast().ok()?
+    } else {
+        frame.cast().ok()?
+    };
+
     let converter = unsafe { factory.CreateFormatConverter() }.ok()?;
     unsafe {
         converter.Initialize(
-            &frame,
+            &source,
             &GUID_WICPixelFormat32bppPBGRA,
             WICBitmapDitherTypeNone,
             None,

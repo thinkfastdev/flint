@@ -91,6 +91,9 @@ pub fn create_flint_icon(size: i32) -> HICON {
         return unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() };
     };
     if bits_ptr.is_null() {
+        unsafe {
+            let _ = DeleteObject(hbm_color);
+        }
         return unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() };
     }
 
@@ -287,6 +290,8 @@ pub fn copy_to_clipboard(hwnd: HWND, text: &str) -> bool {
             std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
             let _ = GlobalUnlock(hmem);
             let _ = SetClipboardData(CF_UNICODETEXT, windows::Win32::Foundation::HANDLE(hmem.0));
+        } else {
+            let _ = windows::Win32::Foundation::GlobalFree(hmem);
         }
         let _ = CloseClipboard();
     }

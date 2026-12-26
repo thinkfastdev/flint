@@ -35,11 +35,11 @@ pub fn search_content(
     }
     let needle_lower = fold_unicode_lower(needle);
     let is_ascii = needle_lower.is_ascii();
-    let needle_bytes = needle_lower.as_bytes();
+    let finder = memmem::Finder::new(needle_lower.as_bytes());
 
     let mut matches: Vec<ContentMatch> = candidate_paths
         .par_iter()
-        .flat_map_iter(|path| scan_single_file(path, needle_bytes, is_ascii, 5))
+        .flat_map_iter(|path| scan_single_file(path, &finder, is_ascii, 5))
         .collect();
 
     matches.sort_unstable_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line_no.cmp(&b.line_no)));
@@ -49,7 +49,7 @@ pub fn search_content(
 
 fn scan_single_file(
     path: &str,
-    needle_lower: &[u8],
+    finder: &memmem::Finder<'_>,
     is_ascii: bool,
     per_file_limit: usize,
 ) -> Vec<ContentMatch> {
@@ -60,11 +60,14 @@ fn scan_single_file(
     if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_FILE_BYTES {
         return Vec::new();
     }
-    let Ok(mut f) = File::open(p) else {
+    let Ok(f) = File::open(p) else {
         return Vec::new();
     };
     let mut buf = Vec::with_capacity(meta.len().min(MAX_FILE_BYTES) as usize);
-    if f.read_to_end(&mut buf).is_err() || buf.is_empty() {
+    if f.take(MAX_FILE_BYTES + 1).read_to_end(&mut buf).is_err()
+        || buf.is_empty()
+        || buf.len() as u64 > MAX_FILE_BYTES
+    {
         return Vec::new();
     }
     // Binary check in first 4 KiB
@@ -72,7 +75,6 @@ fn scan_single_file(
         return Vec::new();
     }
 
-    let finder = memmem::Finder::new(needle_lower);
     let mut hits = Vec::new();
     let mut lower_buf = Vec::new();
 

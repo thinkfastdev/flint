@@ -42,7 +42,11 @@ pub fn https_get(url: &str, accept: &str) -> io::Result<Vec<u8>> {
         ));
     }
 
-    let ua = wide_null("FLINT-Updater/0.1 (+https://github.com)");
+    let ua = wide_null(concat!(
+        "FLINT-Updater/",
+        env!("CARGO_PKG_VERSION"),
+        " (+https://github.com/thinkfastdev/flint)"
+    ));
     // SAFETY: NUL-terminated user-agent string.
     let session = unsafe {
         WinHttpOpen(

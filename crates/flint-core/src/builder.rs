@@ -73,7 +73,7 @@ impl IndexBuilder {
 
         // 1. Propagate file sizes up to parent directories (bounded depth to guard against cycles).
         let mut dir_sizes = vec![0u64; n];
-        for (i, e) in self.entries.iter().enumerate() {
+        for e in self.entries.iter() {
             if !e.is_dir && e.size > 0 {
                 let mut cur = e.parent;
                 let mut depth = 0u32;
@@ -87,7 +87,6 @@ impl IndexBuilder {
             if let Some(v) = self.volumes.get_mut(vid) {
                 v.entry_count = v.entry_count.saturating_add(1);
             }
-            let _ = i;
         }
         for (i, e) in self.entries.iter_mut().enumerate() {
             if e.is_dir && e.size == 0 {
@@ -317,11 +316,26 @@ impl IndexBuilder {
             w.flush()?;
         }
 
-        // On Windows, rename fails if target exists unless replaced.
-        if target_path.exists() {
-            let _ = std::fs::remove_file(target_path);
+        // Swap safely via `.idx.old` so a failed rename never deletes the previous index.
+        let old_path = target_path.with_extension("idx.old");
+        if old_path.exists() {
+            let _ = std::fs::remove_file(&old_path);
         }
-        std::fs::rename(&tmp_path, target_path)?;
+        let had_target = target_path.exists();
+        if had_target && let Err(e) = std::fs::rename(target_path, &old_path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&tmp_path, target_path) {
+            if had_target && old_path.exists() {
+                let _ = std::fs::rename(&old_path, target_path);
+            }
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e);
+        }
+        if old_path.exists() {
+            let _ = std::fs::remove_file(&old_path);
+        }
 
         Ok(BuildSummary {
             entry_count: n as u32,
