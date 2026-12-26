@@ -23,6 +23,8 @@ fn build_rich_fixture(tag: &str) -> (FlintIndex, PathBuf) {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs() as i64;
+    let start_of_today_utc = now - now.rem_euclid(86_400);
+    let today_sample = start_of_today_utc + 60;
 
     let mut b = IndexBuilder::new();
     let v = b.add_volume(VolumeMeta::new("E:", b'E', true));
@@ -68,13 +70,13 @@ fn build_rich_fixture(tag: &str) -> (FlintIndex, PathBuf) {
     });
 
     let items = [
-        (src, "flint.rs", 4_096u64, now - 60),
-        (fp, "flint.rs", 4_096, now - 60),
-        (src, "README.md", 0, now - 86_400 * 2),
-        (src, "readme.txt", 250_000, now - 86_400 * 10),
-        (prog, "App Launcher.exe", 20_000_000, now - 3600),
-        (src, "İstanbul_Şifre_Çalışma.pdf", 2_000_000, now - 120),
-        (src, "straße_über.toml", 512, now - 120),
+        (src, "flint.rs", 4_096u64, today_sample),
+        (fp, "flint.rs", 4_096, today_sample),
+        (src, "README.md", 0, start_of_today_utc - 86_400 * 2),
+        (src, "readme.txt", 250_000, start_of_today_utc - 86_400 * 10),
+        (prog, "App Launcher.exe", 20_000_000, today_sample),
+        (src, "İstanbul_Şifre_Çalışma.pdf", 2_000_000, today_sample),
+        (src, "straße_über.toml", 512, today_sample),
     ];
     for (parent, name, size, mtime) in items {
         b.push_entry(RawEntry {
